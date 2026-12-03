@@ -71,6 +71,22 @@ class BulkPlannerTests(unittest.TestCase):
                 self.assertEqual(p.pending[0].code,typ)
                 self.assertEqual(p.pending[0].work.id,selected[0])
 
+    def test_contract_aliases_share_the_same_bulk_extractor(self):
+        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+            with self.subTest(alias=alias):
+                inv, tables, states = _fixture()
+                work = inv.works[0]
+                alias_doc = replace(work.pdfs[0], name=alias)
+                work_alias = replace(work, pdfs=(alias_doc, work.pdfs[1]))
+                alias_inv = replace(inv, works=(work_alias, *inv.works[1:]))
+                plan = plan_bulk_analysis(
+                    alias_inv, tables, states, [work.id], ["CONTRATO"],
+                )
+                self.assertEqual(plan.ready, 1)
+                self.assertEqual(plan.pending[0].code, "CONTRATO")
+                self.assertEqual(plan.pending[0].document.name, alias)
+                self.assertEqual(plan.count("Desactualizado"), 0)
+
     def test_cached_specialized_document_is_not_sent_again(self):
         inv,tables,states=_fixture()
         doc=inv.works[0].pdfs[0]
