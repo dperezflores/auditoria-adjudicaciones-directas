@@ -49,6 +49,29 @@ class BulkPlan:
         return sum(item.status == status for item in self.decisions)
 
 
+
+def pending_work_ids_for_code(
+    inventory: DriveInventory,
+    tables: Mapping[str, Sequence[Mapping[str, str]]],
+    states: Mapping[str, FileStatus],
+    folder_ids: Sequence[str],
+    code: str = "CONTRATO",
+) -> tuple[str, ...]:
+    """Solo obras con una extracción especializada pendiente y procesable.
+
+    Reutiliza el planificador y sus validaciones: omite contratos completados,
+    sin PDF, ambiguos, desactualizados, con intentos inciertos o sin MD5.
+    No realiza consultas externas ni altera las extracciones históricas.
+    Conserva el orden de las carpetas proporcionadas.
+    """
+    if code not in BULK_CODES:
+        raise ValueError("Solo se puede filtrar por CONTRATO o PUC.")
+    if not folder_ids:
+        return ()
+    plan = plan_bulk_analysis(inventory, tables, states, folder_ids, (code,))
+    pending = {item.work.id for item in plan.pending}
+    return tuple(folder_id for folder_id in folder_ids if folder_id in pending)
+
 def plan_bulk_analysis(
     inventory: DriveInventory,
     tables: Mapping[str, Sequence[Mapping[str, str]]],
