@@ -12,7 +12,9 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
-from services.bulk_analysis import BULK_CODES, BulkItem, plan_bulk_analysis
+from services.bulk_analysis import (
+    BULK_CODES, BulkItem, pending_work_ids_for_code, plan_bulk_analysis,
+)
 from services.analysis_catalog import (
     FileStatus, file_states, folder_states, load_status_tables,
 )
@@ -696,10 +698,48 @@ def _render_bulk_analysis(
         if work.name.strip().casefold() != "recursos"
     ]
     works_by_id = {work.id: work for work in allowed_works}
-    choices = [work.id for work in allowed_works]
-    if not choices:
+    all_folder_ids = [work.id for work in allowed_works]
+    if not all_folder_ids:
         st.info("No hay carpetas de obra disponibles para el análisis múltiple.")
         return
+
+    # Elegir los tipos ANTES de las carpetas permite que el selector solo
+    # muestre expedientes con documentos pendientes y procesables. Si se
+    # selecciona CONTRATO (incluso junto con PUC), la condición es tener
+    # un contrato pendiente, tal como requiere la auditoría masiva.
+    codes = st.multiselect(
+        "Documentos a analizar en cada carpeta",
+        BULK_CODES,
+        default=["CONTRATO"],
+        key="ex_bulk_codes",
+        format_func=lambda code: (
+            "Contrato (CONTRATO / CNT_ADJ_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
+            if code == "CONTRATO" else "PUC.pdf"
+        ),
+        help="Elige CONTRATO, PUC o ambos. Las carpetas visibles tienen "
+             "pendiente el tipo seleccionado; si incluyes CONTRATO se "
+             "filtran por contrato pendiente.",
+    )
+    if not codes:
+        st.info("Selecciona al menos un tipo documental para filtrar las carpetas.")
+        return
+    filter_code = "CONTRATO" if "CONTRATO" in codes else "PUC"
+    choices = list(pending_work_ids_for_code(
+        inventory, tables, states, all_folder_ids, filter_code,
+    ))
+    filter_name = "contrato" if filter_code == "CONTRATO" else "PUC"
+    st.caption(
+        f"{len(choices)} de {len(all_folder_ids)} carpetas tienen {filter_name} "
+        "pendiente y listo para analizar. Se excluyen las ya analizadas, "
+        "sin ese documento o con incidencias que requieren revisión."
+    )
+    if not choices:
+        st.success(
+            f"No hay carpetas con {filter_name} pendiente y procesable "
+            "en el grupo seleccionado. Los resultados anteriores permanecen guardados."
+        )
+        return
+
     scope = st.radio(
         "Carpetas a incluir",
         ["Todas las carpetas", "Seleccionar varias carpetas"],
@@ -707,28 +747,30 @@ def _render_bulk_analysis(
     )
     if scope == "Todas las carpetas":
         folder_ids = choices
-        st.caption(f"Se incluyen las {len(choices)} carpetas del inventario.")
+        st.caption(
+            f"Se incluyen únicamente las {len(choices)} carpetas "
+            f"con {filter_name} pendiente de análisis."
+        )
     else:
+        # Los filtros por grupo, tipo y los análisis recién finalizados
+        # cambian las opciones. No conservar selecciones ya procesadas
+        # para impedir que un rerun invoque expedientes ajenos al filtro.
+        chosen_before = st.session_state.get("ex_bulk_selected_folders", [])
+        st.session_state["ex_bulk_selected_folders"] = [
+            folder_id for folder_id in chosen_before if folder_id in choices
+        ]
         folder_ids = st.multiselect(
-            "Selecciona las carpetas",
+            "Selecciona las carpetas con análisis pendiente",
             choices,
             key="ex_bulk_selected_folders",
             format_func=lambda folder_id: works_by_id[folder_id].name,
-            help="Puedes buscar por el nombre de la carpeta y elegir varias obras.",
+            help=f"Solo aparecen obras con {filter_name} pendiente y "
+                 "procesable. Busca por el nombre de la carpeta.",
         )
-    codes = st.multiselect(
-        "Documentos a analizar en cada carpeta",
-        BULK_CODES,
-        default=["CONTRATO"],
-        key="ex_bulk_codes",
-        format_func=lambda code: (
-            "CONTRATO.pdf" if code == "CONTRATO" else "PUC.pdf"
-        ),
-        help="Selecciona CONTRATO, PUC o los dos. Los demás documentos no se procesarán.",
-    )
-    if not folder_ids or not codes:
-        st.info("Selecciona al menos una carpeta y un tipo documental.")
+    if not folder_ids:
+        st.info("Selecciona al menos una carpeta con documentos pendientes.")
         return
+
     try:
         plan = plan_bulk_analysis(inventory, tables, states, folder_ids, codes)
     except ValueError as exc:
