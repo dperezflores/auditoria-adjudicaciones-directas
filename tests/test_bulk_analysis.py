@@ -11,7 +11,8 @@ from services.analysis_catalog import FileStatus
 from services.bulk_analysis import (
     BulkItem, plan_bulk_analysis, pending_work_ids_for_code,
     work_statuses_for_code, visible_work_ids, BULK_VISIBILITY_OPTIONS,
-    BULK_CODES,
+    WorkAnalysisStatus, visible_contract_work_ids, contract_status_label,
+    CONTRACT_LIST_FILTERS, BULK_CODES,
 )
 from services.drive_service import DocumentRecord, DriveInventory, WorkRecord
 from services.document_classifier import PDF_MIME
@@ -64,6 +65,66 @@ class BulkPlannerTests(unittest.TestCase):
             [("009_Parque","CONTRATO"),("009_Parque","PUC"),
              ("010_Rehabilitación","CONTRATO"),("010_Rehabilitación","PUC")],
         )
+
+    def test_contract_list_filter_shows_analyzed_and_missing_separately(self):
+        sample = (
+            WorkAnalysisStatus("w1", "Obra 1", "CNT_DIR_CNT.pdf", "Ya analizado", ""),
+            WorkAnalysisStatus("w2", "Obra 2", "CNT_LPU_CNT.pdf", "Pendiente", ""),
+            WorkAnalysisStatus("w3", "Obra 3", "—", "No encontrado", ""),
+            WorkAnalysisStatus("w4", "Obra 4", "CNT_LSI_CNT.pdf", "Bloqueado", ""),
+            WorkAnalysisStatus("w5", "Obra 5", "CNT_DIR_CNT.pdf", "Desactualizado", ""),
+            WorkAnalysisStatus("w6", "Obra 6", "CONTRATO.pdf", "Ambiguo", ""),
+        )
+        self.assertEqual(CONTRACT_LIST_FILTERS, (
+            "Todas las obras", "Contrato analizado", "Contrato sin analizar",
+            "Sin contrato reconocido", "Requiere atención",
+        ))
+        expected = {
+            "Todas las obras": ("w1", "w2", "w3", "w4", "w5", "w6"),
+            "Contrato analizado": ("w1",),
+            "Contrato sin analizar": ("w2", "w3", "w4", "w5", "w6"),
+            "Sin contrato reconocido": ("w3",),
+            "Requiere atención": ("w4", "w5", "w6"),
+        }
+        for choice, work_ids in expected.items():
+            with self.subTest(choice=choice):
+                self.assertEqual(
+                    visible_contract_work_ids(sample, choice), work_ids,
+                )
+        self.assertEqual(contract_status_label("Ya analizado"), "Analizado")
+        self.assertEqual(
+            contract_status_label("No encontrado"), "Sin contrato reconocido",
+        )
+        with self.assertRaises(ValueError):
+            visible_contract_work_ids(sample, "No existe")
+
+    def test_contract_list_filter_uses_saved_v2_extraction_not_folder_state(self):
+        inv, tables, states = _fixture()
+        ids = [w.id for w in inv.works]
+        doc = inv.works[0].pdfs[0]
+        row = next(r for r in tables["Documentos"] if r["documento_id"] == doc.id)
+        row["resultado_id"] = "v2-result-1"
+        tables["Extracciones"].append({
+            "cache_key": "v2-result-1",
+            "version_esquema": "contrato-v2",
+            "estado": "COMPLETADO",
+            "resultado_json": '{"campos":[]}',
+            "documento_id": doc.id, "obra_id": inv.works[0].id,
+        })
+        states[doc.id] = FileStatus(
+            doc.id, "Analizado", "Extracción guardada", "contrato",
+            "v2-result-1",
+        )
+        diagnostics = work_statuses_for_code(inv, tables, states, ids)
+        self.assertEqual(
+            visible_contract_work_ids(diagnostics, "Contrato analizado"),
+            (ids[0],),
+        )
+        self.assertEqual(
+            visible_contract_work_ids(diagnostics, "Contrato sin analizar"),
+            (ids[1], ids[2]),
+        )
+        self.assertEqual(row["resultado_id"], "v2-result-1")
 
     def test_pending_view_shows_missing_contracts_and_incidences(self):
         inv, tables, states = _fixture()
