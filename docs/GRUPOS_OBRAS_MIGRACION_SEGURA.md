@@ -12,10 +12,10 @@ contratista, búsqueda, estado) siguen funcionando dentro del grupo.
 
 ```text
 AUDITORIA_PILOTO/
-├── GRUPO_Obras_de_auditoria/
+├── OBRAS_SELEC/
 │   ├── 00_045_25_MantEspPubPaq2/
 │   └── 00_591_25_ParqueUyepac/
-├── GRUPO_Obras_de_pruebas/
+├── OBRAS_1000/
 │   ├── 001/
 │   ├── 002/
 │   └── 003/
@@ -23,10 +23,21 @@ AUDITORIA_PILOTO/
 └── otras_carpetas_de_obra/           # se muestran bajo «Sin grupo»
 ```
 
-**Regla conservadora de reconocimiento:** una agrupadora debe comenzar
-por `GRUPO_`, `GRUPO-`, `GRUPO:` o `GRUPO `. Si ya existen
-agrupadoras con nombres distintos como `01 - Obras de auditoría`,
-se pueden declarar sus identificadores en los secretos privados:
+**Regla conservadora de reconocimiento:** la aplicación reconoce
+automáticamente los nombres exactos `OBRAS_SELEC` (obras que no usan
+numeración secuencial simple 001, 002, 003…) y `OBRAS_1000`
+(obras que sí llevan esa numeración). También acepta `GRUPO_`,
+`GRUPO-`, `GRUPO:` y `GRUPO ` como prefijos de grupos. Solo
+se considera agrupadora una carpeta situada inmediatamente dentro
+de `AUDITORIA_PILOTO`, nunca una subcarpeta interna de una obra.
+
+La distribución de expedientes entre `OBRAS_SELEC` y `OBRAS_1000`
+se realiza en Google Drive **moviendo la carpeta original**. La aplicación
+no moverá carpetas ni adivinará su grupo por el nombre del expediente.
+No hace falta cambiar los secretos para estos dos nombres.
+
+Si existen agrupadoras con otros nombres, sus identificadores se pueden
+declarar en los secretos privados:
 
 ```toml
 [drive]
@@ -49,7 +60,7 @@ de una obra siguen encontrándose como antes.
    hoja nueva ni modificar `root_folder_id`.
 2. Realizar una **copia de seguridad** de la base documental de Google
    Sheets antes de reorganizar carpetas.
-3. Crear las agrupadoras `GRUPO_...` dentro de `AUDITORIA_PILOTO`.
+3. Crear exactamente las agrupadoras `OBRAS_SELEC` y `OBRAS_1000` dentro de `AUDITORIA_PILOTO`, una vez que el despliegue de AuditorIA incorpore su reconocimiento.
 4. Usar la opción **Mover** de Google Drive para trasladar las
    **carpetas de obra originales** al grupo; **no copiarlas y volver
    a subir los PDF**, porque cambiarían sus IDs.
