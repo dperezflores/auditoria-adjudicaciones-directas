@@ -493,7 +493,7 @@ class BulkPlannerTests(unittest.TestCase):
             'if work.name.strip().casefold() != "recursos"',
             '"ex_bulk_approval_signature"',
             '"ex_bulk_reset_approval"',
-            'batch = plan.pending[:MAX_BATCH]',
+            'batch = plan.pending[:MAX_BULK_BATCH]',
             'st.session_state.pop("award_limits_contracts", None)',
             'st.session_state.pop("results_portfolio", None)',
             'st.session_state["ex_last_run"] = _analyze(obra, batch, model)',
@@ -525,8 +525,72 @@ class BulkPlannerTests(unittest.TestCase):
         self.assertIn("Ver diagnóstico de las", source)
         self.assertIn("ready_folder_ids", source)
         self.assertIn("plan = plan_bulk_analysis(inventory, tables, states, folder_ids, codes)", source)
-        self.assertIn("batch = plan.pending[:MAX_BATCH]", source)
+        self.assertIn("batch = plan.pending[:MAX_BULK_BATCH]", source)
         self.assertIn("disabled=disabled, key=\"ex_bulk_analyze\"", source)
+
+    def test_multicarpeta_20_pdf_limit_is_independent_from_single_folder(self):
+        path = Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        content = path.read_text(encoding="utf-8")
+        tree = ast.parse(content)
+        constants = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+                if isinstance(target, ast.Name) and target.id in (
+                    "MAX_BATCH", "MAX_BULK_BATCH",
+                ):
+                    constants[target.id] = ast.literal_eval(node.value)
+        self.assertEqual(constants["MAX_BATCH"], 10)
+        self.assertEqual(constants["MAX_BULK_BATCH"], 20)
+        self.assertIn("batch = plan.pending[:MAX_BULK_BATCH]", content)
+        self.assertIn("batch = to_process[:MAX_BATCH]", content)
+        self.assertIn("f\"Máximo {MAX_BULK_BATCH} documentos por ejecución.", content)
+        self.assertIn('key="ex_bulk_approve"', content)
+        self.assertIn('st.session_state["ex_bulk_reset_approval"] = True', content)
+
+    def test_bulk_runner_accepts_20_distinct_work_documents_but_blocks_21(self):
+        from unittest.mock import Mock
+        from services.document_classifier import code_from_filename
+        path = Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        func = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "_run_bulk_batch")
+        module = ast.Module(body=[
+            ast.ImportFrom(
+                module="__future__",
+                names=[ast.alias(name="annotations")], level=0,
+            ),
+            func,
+        ], type_ignores=[])
+        namespace = {
+            "MAX_BULK_BATCH": 20,
+            "code_from_filename": code_from_filename,
+        }
+        extracted = Mock(return_value=[{
+            "Documento": "CONTRATO.pdf", "Resultado": "Guardado",
+        }])
+        namespace["_analyze"] = extracted
+        exec(compile(ast.fix_missing_locations(module), str(path), "exec"),
+             namespace)
+
+        records = []
+        for index in range(21):
+            work_id = f"folder-{index:02d}"
+            doc = _pdf(work_id, "CONTRATO")
+            work = WorkRecord(
+                id=work_id, name=f"Obra {index:02d}", pdfs=(doc,),
+            )
+            records.append(BulkItem(work, doc, "CONTRATO"))
+        log = namespace["_run_bulk_batch"](tuple(records[:20]), "gemini-test")
+        self.assertEqual(len(log), 20)
+        self.assertEqual(extracted.call_count, 20)
+        self.assertEqual(log[-1]["Carpeta"], "Obra 19")
+        with self.assertRaisesRegex(ValueError, "20 PDFs"):
+            namespace["_run_bulk_batch"](tuple(records), "gemini-test")
+        with self.assertRaises(ValueError):
+            namespace["_run_bulk_batch"]((), "gemini-test")
+        self.assertEqual(extracted.call_count, 20)
 
     def test_bulk_runner_preserves_original_analysis_function_per_work(self):
         """Ejecutar el código del runner aislado: CI no instala Streamlit/Pandas."""
@@ -540,7 +604,7 @@ class BulkPlannerTests(unittest.TestCase):
             ast.ImportFrom(module="__future__",names=[ast.alias(name="annotations")],level=0),
             fn,
         ],type_ignores=[])
-        ns={"MAX_BATCH":10,"code_from_filename":code_from_filename}
+        ns={"MAX_BULK_BATCH":20,"code_from_filename":code_from_filename}
         analyze=Mock(side_effect=[
             [{"Documento":"CONTRATO.pdf","Resultado":"Analizado y guardado"},
              {"Documento":"PUC.pdf","Resultado":"Analizado y guardado"}],
@@ -561,8 +625,8 @@ class BulkPlannerTests(unittest.TestCase):
         self.assertEqual(len(analyze.call_args_list[1].args[1]),1)
         self.assertEqual(len(log),3)
         self.assertEqual(log[-1]["Carpeta"],"010_Rehabilitación")
-        with self.assertRaisesRegex(ValueError,"10 PDFs"):
-            ns["_run_bulk_batch"](batch*4,"gemini-test")
+        with self.assertRaisesRegex(ValueError,"20 PDFs"):
+            ns["_run_bulk_batch"](batch*7,"gemini-test")
 
 
 

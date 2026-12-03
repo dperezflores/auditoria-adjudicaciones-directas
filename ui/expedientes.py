@@ -61,7 +61,8 @@ from services.work_groups import (
 from services.writer_lock import get_writer_lock
 
 
-MAX_BATCH = 10
+MAX_BATCH = 10  # Análisis de una sola carpeta
+MAX_BULK_BATCH = 20  # Análisis multicarpeta, ejecución secuencial
 # Extractores especializados autorizados. El contrato reutiliza su esquema v2.
 ENABLED_EXTRACTORS = {
     "CATALOGO": CATALOGO_SCHEMA_VERSION,
@@ -655,8 +656,10 @@ def _run_bulk_batch(batch: tuple[BulkItem, ...], model: str) -> list[dict[str, s
     No hay una nueva ruta de Gemini: _analyze valida el PDF y registra
     resultados en Sheets con el mismo cerrojo que la extracción individual.
     """
-    if not batch or len(batch) > MAX_BATCH:
-        raise ValueError("El lote no contiene un bloque válido de hasta 10 PDFs.")
+    if not batch or len(batch) > MAX_BULK_BATCH:
+        raise ValueError(
+            f"El lote no contiene un bloque válido de hasta {MAX_BULK_BATCH} PDFs."
+        )
     grouped: dict[str, tuple[WorkRecord, list[DocumentRecord]]] = {}
     for item in batch:
         if item.work.id not in grouped:
@@ -684,7 +687,7 @@ def _render_bulk_analysis(
 ) -> None:
     """Elegir todas o algunas carpetas y CONTRATO, PUC o ambos.
 
-    Una pulsación procesa como máximo MAX_BATCH PDFs, incluso si se
+    Una pulsación procesa como máximo MAX_BULK_BATCH PDFs, incluso si se
     seleccionaron 100 carpetas. Para el siguiente bloque se vuelve a
     pulsar tras ver resultados, sin volver a cobrar PDFs ya completados.
     """
@@ -881,12 +884,13 @@ def _render_bulk_analysis(
                     key="decision",
                 )
 
-    batch = plan.pending[:MAX_BATCH]
+    batch = plan.pending[:MAX_BULK_BATCH]
     if batch:
         st.markdown(f"**Próximo bloque: {len(batch)} de {plan.ready} PDF pendientes**")
         st.caption(
-            "Máximo 10 documentos por ejecución. Se procesarán de forma "
-            "secuencial, aunque correspondan a distintas carpetas. "
+            f"Máximo {MAX_BULK_BATCH} documentos por ejecución. "
+            "Se procesarán de forma secuencial, "
+            "aunque correspondan a distintas carpetas. "
             "Si hay más pendientes, vuelve a pulsar el botón después "
             "de revisar el resultado del bloque."
         )
