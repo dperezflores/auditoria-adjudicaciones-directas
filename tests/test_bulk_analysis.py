@@ -8,7 +8,9 @@ import ast
 import unittest
 
 from services.analysis_catalog import FileStatus
-from services.bulk_analysis import BulkItem, plan_bulk_analysis, BULK_CODES
+from services.bulk_analysis import (
+    BulkItem, plan_bulk_analysis, pending_work_ids_for_code, BULK_CODES,
+)
 from services.drive_service import DocumentRecord, DriveInventory, WorkRecord
 from services.document_classifier import PDF_MIME
 
@@ -60,6 +62,138 @@ class BulkPlannerTests(unittest.TestCase):
             [("009_Parque","CONTRATO"),("009_Parque","PUC"),
              ("010_Rehabilitación","CONTRATO"),("010_Rehabilitación","PUC")],
         )
+
+    def test_only_folders_with_pending_contracts_appear_in_selector(self):
+        inv, tables, states = _fixture()
+        all_ids = [work.id for work in inv.works]
+        self.assertEqual(
+            pending_work_ids_for_code(
+                inv, tables, states, all_ids, "CONTRATO",
+            ), (all_ids[0], all_ids[1]),
+        )
+        # Guardar una extracción completa del primer contrato en Sheets:
+        # debe desaparecer de la lista, no perder su resultado.
+        doc = inv.works[0].pdfs[0]
+        row = next(r for r in tables["Documentos"] if r["documento_id"] == doc.id)
+        row["resultado_id"] = "saved-contract-1"
+        tables["Extracciones"].append({
+            "cache_key": "saved-contract-1",
+            "version_esquema": "contrato-v2",
+            "estado": "COMPLETADO",
+            "resultado_json": '{"campos":[]}',
+            "documento_id": doc.id,
+            "obra_id": inv.works[0].id,
+        })
+        states[doc.id] = FileStatus(
+            doc.id, "Analizado", "Extracción guardada", "contrato",
+            "saved-contract-1",
+        )
+        self.assertEqual(
+            pending_work_ids_for_code(inv, tables, states, all_ids),
+            (all_ids[1],),
+        )
+        self.assertEqual(row["resultado_id"], "saved-contract-1")
+        self.assertEqual(
+            pending_work_ids_for_code(
+                inv, tables, states, all_ids, "PUC",
+            ), (all_ids[0], all_ids[1]),
+        )
+
+    def test_selector_excludes_blocked_ambiguous_stale_and_missing_contract(self):
+        inv, tables, states = _fixture()
+        docs = list(inv.works[0].pdfs)
+        # Primer contrato sin huella MD5, el segundo con un intento incierto.
+        docs[0] = replace(docs[0], md5_checksum="")
+        changed_work = replace(inv.works[0], pdfs=tuple(docs))
+        contract2 = inv.works[1].pdfs[0]
+        tables["Extracciones"].append({
+            "cache_key": "pending-contract-attempt",
+            "version_esquema": "contrato-v2",
+            "estado": "EN_PROCESO",
+            "resultado_json": "",
+            "documento_id": contract2.id,
+            "obra_id": inv.works[1].id,
+        })
+        modified = replace(inv, works=(changed_work, *inv.works[1:]))
+        ids = [work.id for work in modified.works]
+        self.assertEqual(
+            pending_work_ids_for_code(modified, tables, states, ids), (),
+        )
+        # No resucitar una obra bloqueada al filtrar, pero permitir
+        # elegir PUC si sus documentos sí están listos.
+        self.assertEqual(
+            pending_work_ids_for_code(modified, tables, states, ids, "PUC"),
+            (ids[0], ids[1]),
+        )
+        with self.assertRaises(ValueError):
+            pending_work_ids_for_code(modified, tables, states, ids, "ORDEN_AD")
+
+    def test_selector_excludes_ambiguous_contracts_even_if_both_are_pending(self):
+        inv, tables, states = _fixture()
+        first = inv.works[0]
+        duplicate = replace(
+            first.pdfs[0], id="duplicate-contract-doc-id",
+            name="CNT_LSI_CNT.pdf",
+        )
+        tables["Documentos"].append({
+            "documento_id": duplicate.id, "obra_id": first.id,
+            "activo": "SI", "md5_checksum": duplicate.md5_checksum,
+            "tipo_documental": "CONTRATO", "resultado_id": "",
+        })
+        states[duplicate.id] = FileStatus(
+            duplicate.id, "Pendiente", "Sin extracción", "contrato",
+        )
+        modified = replace(
+            inv, works=(replace(first, pdfs=(*first.pdfs, duplicate)), *inv.works[1:]),
+        )
+        ids = [work.id for work in modified.works]
+        self.assertEqual(
+            pending_work_ids_for_code(modified, tables, states, ids),
+            (ids[1],),
+        )
+
+    def test_selector_includes_aliases_and_respects_group_scope(self):
+        inv, tables, states = _fixture()
+        for name in (
+            "CONTRATO.pdf", "CNT_ADJ_CNT.pdf",
+            "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf",
+        ):
+            with self.subTest(name=name):
+                doc = replace(inv.works[0].pdfs[0], name=name)
+                modified = replace(inv, works=(
+                    replace(inv.works[0], pdfs=(doc, *inv.works[0].pdfs[1:])),
+                    *inv.works[1:],
+                ))
+                first_id = inv.works[0].id
+                self.assertEqual(
+                    pending_work_ids_for_code(
+                        modified, tables, states, [first_id],
+                    ), (first_id,),
+                )
+
+    def test_selector_follows_documents_just_processed(self):
+        inv, tables, states = _fixture()
+        all_ids = [work.id for work in inv.works]
+        first = inv.works[0].pdfs[0]
+        self.assertEqual(len(pending_work_ids_for_code(
+            inv, tables, states, all_ids,
+        )), 2)
+        # La siguiente actualización de estados ya no ofrecerá la obra
+        # finalizada aunque se hubiera seleccionado en el lote previo.
+        row = next(r for r in tables["Documentos"] if r["documento_id"] == first.id)
+        row["resultado_id"] = "cache-after-run"
+        tables["Extracciones"].append({
+            "cache_key": "cache-after-run",
+            "version_esquema": "contrato-v2",
+            "estado": "COMPLETADO",
+            "resultado_json": '{"campos":[]}',
+            "documento_id": first.id,
+            "obra_id": inv.works[0].id,
+        })
+        states[first.id] = FileStatus(first.id, "Analizado", "Listo", "contrato")
+        self.assertEqual(pending_work_ids_for_code(
+            inv, tables, states, all_ids,
+        ), (all_ids[1],))
 
     def test_subset_and_only_puc_or_contracts(self):
         inv,tables,states=_fixture()
@@ -184,6 +318,20 @@ class BulkPlannerTests(unittest.TestCase):
             'st.session_state["ex_last_run"] = _analyze(obra, batch, model)',
         ):
             self.assertIn(phrase,source)
+
+    def test_multicarpeta_ui_filters_options_before_selection(self):
+        path = Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        src = path.read_text(encoding="utf-8")
+        ast.parse(src)
+        self.assertIn("pending_work_ids_for_code(", src)
+        self.assertIn('filter_code = "CONTRATO" if "CONTRATO" in codes else "PUC"', src)
+        self.assertIn('chosen_before = st.session_state.get("ex_bulk_selected_folders", [])', src)
+        self.assertIn("if folder_id in choices", src)
+        self.assertIn('folder_ids = choices', src)
+        self.assertLess(
+            src.index('filter_code = "CONTRATO" if "CONTRATO" in codes else "PUC"'),
+            src.index('folder_ids = st.multiselect('),
+        )
 
     def test_bulk_runner_preserves_original_analysis_function_per_work(self):
         """Ejecutar el código del runner aislado: CI no instala Streamlit/Pandas."""
