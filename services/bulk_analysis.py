@@ -93,6 +93,31 @@ def work_statuses_for_code(
     return tuple(by_id[work_id] for work_id in folder_ids)
 
 
+BULK_VISIBILITY_OPTIONS = (
+    "Sin análisis completo (incluye incidencias)",
+    "Listas para analizar",
+    "Todas las obras",
+)
+
+
+def visible_work_ids(
+    statuses: Sequence[WorkAnalysisStatus],
+    ready_ids: Sequence[str] | set[str],
+    visibility: str,
+) -> tuple[str, ...]:
+    """Selecciona carpetas visibles; NUNCA autoriza procesar las bloqueadas."""
+    if visibility not in BULK_VISIBILITY_OPTIONS:
+        raise ValueError("Vista de carpetas no reconocida.")
+    ready = set(ready_ids)
+    if visibility == "Todas las obras":
+        return tuple(item.work_id for item in statuses)
+    if visibility == "Listas para analizar":
+        return tuple(item.work_id for item in statuses if item.work_id in ready)
+    return tuple(
+        item.work_id for item in statuses if item.status != "Ya analizado"
+    )
+
+
 def pending_work_ids_for_code(
     inventory: DriveInventory,
     tables: Mapping[str, Sequence[Mapping[str, str]]],
