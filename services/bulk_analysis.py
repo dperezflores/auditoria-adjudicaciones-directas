@@ -118,6 +118,52 @@ def visible_work_ids(
     )
 
 
+CONTRACT_LIST_FILTERS = (
+    "Todas las obras",
+    "Contrato analizado",
+    "Contrato sin analizar",
+    "Sin contrato reconocido",
+    "Requiere atención",
+)
+
+
+def visible_contract_work_ids(
+    statuses: Sequence[WorkAnalysisStatus], selection: str,
+) -> tuple[str, ...]:
+    """Filtra la tabla de expedientes por el estado de CONTRATO-v2.
+
+    'Sin analizar' incluye pendientes, documentos no reconocidos e
+    incidencias: nunca significa que la obra carece de contrato.
+    No modifica estados ni dispara nuevos análisis.
+    """
+    if selection not in CONTRACT_LIST_FILTERS:
+        raise ValueError("Filtro de estado contractual desconocido.")
+    if selection == "Todas las obras":
+        return tuple(item.work_id for item in statuses)
+    if selection == "Contrato analizado":
+        return tuple(item.work_id for item in statuses if item.status == "Ya analizado")
+    if selection == "Contrato sin analizar":
+        return tuple(item.work_id for item in statuses if item.status != "Ya analizado")
+    if selection == "Sin contrato reconocido":
+        return tuple(item.work_id for item in statuses if item.status == "No encontrado")
+    return tuple(
+        item.work_id for item in statuses
+        if item.status not in ("Pendiente", "Ya analizado", "No encontrado")
+    )
+
+
+def contract_status_label(status: str) -> str:
+    """Etiqueta de la tabla (solo informativa, no acredita cumplimiento)."""
+    return {
+        "Ya analizado": "Analizado",
+        "Pendiente": "Pendiente",
+        "No encontrado": "Sin contrato reconocido",
+        "Bloqueado": "Requiere atención",
+        "Desactualizado": "Desactualizado",
+        "Ambiguo": "Varios contratos",
+    }.get(status, status)
+
+
 def pending_work_ids_for_code(
     inventory: DriveInventory,
     tables: Mapping[str, Sequence[Mapping[str, str]]],
@@ -181,7 +227,12 @@ def plan_bulk_analysis(
             if not matches:
                 decisions.append(BulkDecision(
                     work.name, code, "—", "No encontrado",
-                    f"No existe {code}.pdf con nombre canónico en esta carpeta.",
+                    (
+                        "No se encontró ningún PDF con nombre de contrato "
+                        "reconocido (CONTRATO.pdf o CNT_DIR/LSI/LPU_CNT.pdf)."
+                        if code == "CONTRATO"
+                        else "No existe PUC.pdf con nombre canónico en esta carpeta."
+                    ),
                 ))
                 continue
             if len(matches) > 1:

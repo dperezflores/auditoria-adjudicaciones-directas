@@ -13,8 +13,9 @@ import pandas as pd
 import streamlit as st
 
 from services.bulk_analysis import (
-    BULK_CODES, BULK_VISIBILITY_OPTIONS, BulkItem, pending_work_ids_for_code,
-    work_statuses_for_code, visible_work_ids, plan_bulk_analysis,
+    BULK_CODES, BULK_VISIBILITY_OPTIONS, CONTRACT_LIST_FILTERS, BulkItem,
+    pending_work_ids_for_code, work_statuses_for_code, visible_work_ids,
+    visible_contract_work_ids, contract_status_label, plan_bulk_analysis,
 )
 from services.analysis_catalog import (
     FileStatus, file_states, folder_states, load_status_tables,
@@ -712,7 +713,7 @@ def _render_bulk_analysis(
         default=["CONTRATO"],
         key="ex_bulk_codes",
         format_func=lambda code: (
-            "Contrato (CONTRATO / CNT_ADJ_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
+            "Contrato (CONTRATO / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
             if code == "CONTRATO" else "PUC.pdf"
         ),
         help="Elige CONTRATO, PUC o ambos. El diagnóstico usa CONTRATO "
@@ -1323,20 +1324,49 @@ def render_expedientes(authenticated: bool, folder_container=None) -> None:
         inventory, folders, states, folder_container=folder_container,
     )
 
-    # La tabla de obras usa la misma clave de carpeta que el árbol lateral.
-    # Su callback ocurre antes del siguiente rerun y cambia el expediente
-    # principal inmediatamente, sin consumir Gemini.
-    work_list = [
+    # Estado del CONTRATO independiente del estado general del expediente:
+    # una obra puede tener PUC analizado y contrato todavía pendiente.
+    # El diagnóstico y los filtros solo LEEN los registros existentes.
+    all_works = [
         work for work in inventory.works
         if work.name.strip().casefold() != "recursos"
     ]
-    if work_list:
+    contract_states = work_statuses_for_code(
+        inventory, tables, states, [work.id for work in all_works], "CONTRATO",
+    )
+    contract_state_by_id = {item.work_id: item for item in contract_states}
+    contract_filter = st.session_state.get(
+        "ex_contract_list_filter", "Todas las obras",
+    )
+    if contract_filter not in CONTRACT_LIST_FILTERS:
+        contract_filter = "Todas las obras"
+        st.session_state["ex_contract_list_filter"] = contract_filter
+    matching_ids = set(visible_contract_work_ids(
+        contract_states, contract_filter,
+    ))
+    work_list = [work for work in all_works if work.id in matching_ids]
+
+    st.markdown("### Obras disponibles")
+    st.metric("Total de obras en la lista", len(work_list))
+    st.selectbox(
+        "Filtrar obras por análisis del contrato",
+        CONTRACT_LIST_FILTERS,
+        key="ex_contract_list_filter",
+        help="Se revisa exclusivamente la extracción CONTRATO-v2 guardada. "
+             "«Contrato sin analizar» también incluye archivos sin nombre "
+             "reconocido y expedientes que requieren atención.",
+    )
+    st.caption(
+        f"Mostrando {len(work_list)} de {len(all_works)} obras del grupo seleccionado. "
+        "El estado del contrato es independiente del análisis de otros documentos."
+    )
+    if not work_list:
+        st.info("No hay obras que coincidan con este filtro de contratos.")
+    else:
+        # Usar IDs originales; la selección de fila continúa sincronizándose
+        # con la obra de Drive y no ejecuta Gemini.
         work_ids = tuple(work.id for work in work_list)
         table_key = "ex_works_" + sha256("|".join(work_ids).encode()).hexdigest()[:12]
-        st.markdown("### Obras disponibles")
-        # Contar las filas efectivamente visibles en la tabla, una vez aplicado
-        # el grupo de Drive seleccionado y excluidas carpetas de recursos.
-        st.metric("Total de obras en la lista", len(work_list))
         st.caption(
             "Selecciona una fila para abrir la obra en el panel principal; "
             "se sincroniza con la carpeta de la barra lateral."
@@ -1347,6 +1377,9 @@ def render_expedientes(authenticated: bool, folder_container=None) -> None:
                     "Carpeta": work.name,
                     "Grupo": work.group_name or "Sin grupo",
                     "Estado": folders[work.id].label,
+                    "Contrato": contract_status_label(
+                        contract_state_by_id[work.id].status,
+                    ),
                     "Documentos": folders[work.id].total,
                     "Analizados": folders[work.id].complete,
                 }

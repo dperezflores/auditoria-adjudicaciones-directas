@@ -41,7 +41,7 @@ class AnalysisInterfaceTests(unittest.TestCase):
         source = (
             Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
         ).read_text(encoding="utf-8")
-        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+        for alias in ("CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
             with self.subTest(alias=alias):
                 code = code_from_filename(alias, PDF_MIME)
                 self.assertEqual(code, "CONTRATO")
@@ -51,6 +51,8 @@ class AnalysisInterfaceTests(unittest.TestCase):
         self.assertIn("result = extract_or_reuse_v2(", source)
         self.assertIn('from services.contract_prompt import PROMPT_VERSION', source)
         self.assertTrue(PROMPT_VERSION.startswith("contrato-prompt-"))
+        self.assertNotIn('elif code == "CNT_ADJ_CNT":', source)
+        self.assertNotIn('elif code == "CNT_DIR_CNT":', source)
         self.assertNotIn('elif code == "CNT_LSI_CNT":', source)
         self.assertNotIn('elif code == "CNT_LPU_CNT":', source)
 
@@ -74,6 +76,30 @@ class AnalysisInterfaceTests(unittest.TestCase):
                 source.index('st.metric("Total de obras en la lista", len(work_list))'),
             ),
         )
+
+    def test_contract_analysis_filter_is_just_below_work_counter(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        ).read_text(encoding="utf-8")
+        counter = source.index(
+            'st.metric("Total de obras en la lista", len(work_list))'
+        )
+        selector = source.index(
+            '"Filtrar obras por análisis del contrato"', counter,
+        )
+        table = source.index(
+            'st.dataframe(\n            pd.DataFrame([', selector,
+        )
+        self.assertLess(counter, selector)
+        self.assertLess(selector, table)
+        self.assertIn('key="ex_contract_list_filter"', source)
+        self.assertIn("visible_contract_work_ids(", source)
+        self.assertIn('work_statuses_for_code(', source)
+        self.assertIn('"Contrato": contract_status_label(', source)
+        self.assertIn('f"Mostrando {len(work_list)} de {len(all_works)} obras', source)
+        self.assertIn('on_select=lambda: _select_folder_from_work_table(table_key, work_ids)', source)
+        self.assertIn('"Contrato (CONTRATO / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"', source)
+        self.assertNotIn("CNT_ADJ_CNT", source)
 
     def test_results_are_scoped_to_current_work_folder(self):
         source = (

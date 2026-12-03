@@ -29,8 +29,8 @@ class FilenameClassificationTests(unittest.TestCase):
     def test_adjudicacion_simplificada_y_publica_use_same_contract_code(self):
         # La nomenclatura del procedimiento NO selecciona otro extractor.
         for name in (
-            "CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf",
-            "cnt_adj_cnt.PDF", "Cnt_Lsi_Cnt.Pdf", "cnt_lpu_cnt .pdf",
+            "CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf",
+            "Cnt_Dir_Cnt.Pdf", "Cnt_Lsi_Cnt.Pdf", "cnt_lpu_cnt .pdf",
         ):
             with self.subTest(name=name):
                 self.assertEqual(code_from_filename(name, PDF_MIME), "CONTRATO")
@@ -41,12 +41,12 @@ class FilenameClassificationTests(unittest.TestCase):
     def test_contract_aliases_only_accept_exact_pdf_names_and_mime(self):
         for name in (
             "CNT_LSI_CNT (1).pdf", "CNT_LSI_CNT_2025.pdf",
-            "CNT_LPU_CNT_BORRADOR.pdf", "CNT_ADJ_CNT_V2.pdf",
-            "CNT_LSI_CNT.xlsx", "CNT_LP_CNT.pdf",
+            "CNT_LPU_CNT_BORRADOR.pdf", "CNT_ADJ_CNT.pdf", "CNT_ADJ_CNT_V2.pdf",
+            "CNT_LSI_CNT.xlsx", "CNT_DIR_CNT (1).pdf", "CNT_DIR_CNT_BORRADOR.pdf", "CNT_LP_CNT.pdf",
         ):
             with self.subTest(name=name):
                 self.assertIsNone(code_from_filename(name, PDF_MIME))
-        for name in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+        for name in ("CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
             self.assertIsNone(code_from_filename(name, XLSX_MIME))
 
     def test_case_insensitive_but_exact_document_codes(self):
@@ -55,7 +55,7 @@ class FilenameClassificationTests(unittest.TestCase):
         self.assertEqual(code_from_filename("catalogo.XLSX", XLSX_MIME), "CATALOGO")
         self.assertIsNone(code_from_filename("PUC (1).pdf", PDF_MIME))
         self.assertIsNone(code_from_filename("PADRON.pdf", PDF_MIME))
-        self.assertIsNone(code_from_filename("CNT_DIR_CNT.pdf", PDF_MIME))
+        self.assertEqual(code_from_filename("CNT_DIR_CNT.pdf", PDF_MIME), "CONTRATO")
 
     def test_space_before_extension_in_second_work_folder(self):
         # Nombres observados directamente en Drive (carpeta 00_117_25).
