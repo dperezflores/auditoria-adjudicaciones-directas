@@ -77,6 +77,30 @@ class AnalysisInterfaceTests(unittest.TestCase):
             ),
         )
 
+    def test_contract_analysis_filter_is_just_below_work_counter(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        ).read_text(encoding="utf-8")
+        counter = source.index(
+            'st.metric("Total de obras en la lista", len(work_list))'
+        )
+        selector = source.index(
+            '"Filtrar obras por análisis del contrato"', counter,
+        )
+        table = source.index(
+            'st.dataframe(\n            pd.DataFrame([', selector,
+        )
+        self.assertLess(counter, selector)
+        self.assertLess(selector, table)
+        self.assertIn('key="ex_contract_list_filter"', source)
+        self.assertIn("visible_contract_work_ids(", source)
+        self.assertIn('work_statuses_for_code(', source)
+        self.assertIn('"Contrato": contract_status_label(', source)
+        self.assertIn('f"Mostrando {len(work_list)} de {len(all_works)} obras', source)
+        self.assertIn('on_select=lambda: _select_folder_from_work_table(table_key, work_ids)', source)
+        self.assertIn('"Contrato (CONTRATO / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"', source)
+        self.assertNotIn("CNT_ADJ_CNT", source)
+
     def test_results_are_scoped_to_current_work_folder(self):
         source = (
             Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
