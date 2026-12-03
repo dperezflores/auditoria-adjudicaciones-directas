@@ -54,6 +54,24 @@ class AnalysisInterfaceTests(unittest.TestCase):
         self.assertNotIn('elif code == "CNT_LSI_CNT":', source)
         self.assertNotIn('elif code == "CNT_LPU_CNT":', source)
 
+    def test_work_counter_shows_exact_visible_table_rows(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        ).read_text(encoding="utf-8")
+        # Usa exactamente la misma lista de obras que el dataframe y
+        # respeta el grupo de Drive ya aplicado al inventario.
+        self.assertIn('st.metric("Total de obras en la lista", len(work_list))', source)
+        self.assertIn('if work.name.strip().casefold() != "recursos"', source)
+        self.assertIn('inventory = selected_inventory(inventory, catalog, selection)', source)
+        self.assertLess(
+            source.index('st.markdown("### Obras disponibles")'),
+            source.index('st.metric("Total de obras en la lista", len(work_list))'),
+        )
+        self.assertLess(
+            source.index('st.metric("Total de obras en la lista", len(work_list))'),
+            source.index('st.dataframe(\n            pd.DataFrame(['),
+        )
+
     def test_results_are_scoped_to_current_work_folder(self):
         source = (
             Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"

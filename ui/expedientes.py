@@ -1283,6 +1283,9 @@ def render_expedientes(authenticated: bool, folder_container=None) -> None:
         work_ids = tuple(work.id for work in work_list)
         table_key = "ex_works_" + sha256("|".join(work_ids).encode()).hexdigest()[:12]
         st.markdown("### Obras disponibles")
+        # Contar las filas efectivamente visibles en la tabla, una vez aplicado
+        # el grupo de Drive seleccionado y excluidas carpetas de recursos.
+        st.metric("Total de obras en la lista", len(work_list))
         st.caption(
             "Selecciona una fila para abrir la obra en el panel principal; "
             "se sincroniza con la carpeta de la barra lateral."
