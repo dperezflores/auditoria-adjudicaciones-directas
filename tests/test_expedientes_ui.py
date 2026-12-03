@@ -36,6 +36,24 @@ class AnalysisInterfaceTests(unittest.TestCase):
             'pending_attempt or states[doc.id].label in ("Parcial", "Revisar error")', source
         )
 
+    def test_contract_aliases_route_to_identical_v2_extractor_and_prompt(self):
+        from services.contract_prompt import PROMPT_VERSION
+        source = (
+            Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        ).read_text(encoding="utf-8")
+        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+            with self.subTest(alias=alias):
+                code = code_from_filename(alias, PDF_MIME)
+                self.assertEqual(code, "CONTRATO")
+        # No hay bifurcaciones por modalidad de adjudicación. Todos llegan
+        # a extract_or_reuse_v2 y usan el prompt versionado ya existente.
+        self.assertIn('elif code == "CONTRATO":', source)
+        self.assertIn("result = extract_or_reuse_v2(", source)
+        self.assertIn('from services.contract_prompt import PROMPT_VERSION', source)
+        self.assertTrue(PROMPT_VERSION.startswith("contrato-prompt-"))
+        self.assertNotIn('elif code == "CNT_LSI_CNT":', source)
+        self.assertNotIn('elif code == "CNT_LPU_CNT":', source)
+
     def test_results_are_scoped_to_current_work_folder(self):
         source = (
             Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
