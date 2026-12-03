@@ -23,11 +23,14 @@ DOCUMENT_CODES = (
 PDF_CODES = tuple(code for code in DOCUMENT_CODES if code != "CATALOGO")
 
 # Variantes de nomenclatura del contrato según procedimiento:
-# ADJ = adjudicación directa; LSI = licitación simplificada;
-# LPU = licitación pública. La variante NO cambia el extractor.
+# ADJ / DIR = nomenclaturas de adjudicación directa;
+# LSI = licitación simplificada; LPU = licitación pública.
+# La variante NO cambia el extractor ni determina por sí misma
+# la modalidad legal: esta se obtiene del contenido contractual.
 # Todas se envían como CONTRATO al mismo prompt y esquema contrato-v2.
 CONTRACT_FILENAME_ALIASES = (
     "CNT_ADJ_CNT.PDF",
+    "CNT_DIR_CNT.PDF",
     "CNT_LSI_CNT.PDF",
     "CNT_LPU_CNT.PDF",
 )
