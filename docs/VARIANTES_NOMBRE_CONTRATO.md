@@ -1,9 +1,10 @@
-# Contratos con nomenclatura CNT_ADJ_CNT / CNT_LSI_CNT / CNT_LPU_CNT
+# Contratos con nomenclatura CNT_ADJ_CNT / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT
 
 AuditorIA reconoce los siguientes nombres de PDF como **CONTRATO**:
 
 - `CONTRATO.pdf` (nombre canónico)
-- `CNT_ADJ_CNT.pdf` (adjudicación directa)
+- `CNT_ADJ_CNT.pdf` (nomenclatura de adjudicación directa)
+- `CNT_DIR_CNT.pdf` (variante documental observada en expedientes)
 - `CNT_LSI_CNT.pdf` (licitación simplificada)
 - `CNT_LPU_CNT.pdf` (licitación pública)
 
@@ -29,7 +30,7 @@ como ambigua y requiere seleccionar el documento explícitamente.
 2. Pulsa **Actualizar Google Drive** para recalcular la clasificación de
    los documentos existentes en Google Sheets. Solo sincroniza metadatos:
    **no llama a Gemini y no borra extracciones previas**.
-3. Selecciona la obra y `CNT_LSI_CNT.pdf` o `CNT_LPU_CNT.pdf`.
+3. Selecciona la obra y `CNT_DIR_CNT.pdf`, `CNT_LSI_CNT.pdf` o `CNT_LPU_CNT.pdf`.
    En la tabla debe mostrarse **Tipo documental: CONTRATO** y
    **Extractor: contrato-v2**.
 4. Pulsa **Analizar** únicamente si no hay extracción especializada
