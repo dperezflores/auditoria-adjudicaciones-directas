@@ -275,7 +275,7 @@ class BulkPlannerTests(unittest.TestCase):
     def test_selector_includes_aliases_and_respects_group_scope(self):
         inv, tables, states = _fixture()
         for name in (
-            "CONTRATO.pdf", "CNT_ADJ_CNT.pdf",
+            "CONTRATO.pdf", "CNT_ADJ_CNT.pdf", "CNT_DIR_CNT.pdf",
             "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf",
         ):
             with self.subTest(name=name):
@@ -326,7 +326,7 @@ class BulkPlannerTests(unittest.TestCase):
                 self.assertEqual(p.pending[0].work.id,selected[0])
 
     def test_contract_aliases_share_the_same_bulk_extractor(self):
-        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+        for alias in ("CNT_ADJ_CNT.pdf", "CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
             with self.subTest(alias=alias):
                 inv, tables, states = _fixture()
                 work = inv.works[0]
