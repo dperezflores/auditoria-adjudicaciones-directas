@@ -96,6 +96,25 @@ class SyncEngineTests(unittest.TestCase):
         self.assertEqual(result["tipo_documental"], "CONTRATO")
         self.assertEqual(result["resultado_id"], "extraction-123")
 
+    def test_renaming_contract_to_lsi_or_lpu_preserves_saved_analysis(self):
+        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+            with self.subTest(alias=alias):
+                first = apply_plan(
+                    snapshot(), build_plan(inventory(), snapshot(), now="one")
+                )
+                previous = first["Documentos"][1]
+                previous[HEADERS["Documentos"].index("estado_procesamiento")] = "Analizado"
+                previous[HEADERS["Documentos"].index("resultado_id")] = "cache-contract-v2"
+                plan = build_plan(inventory(name=alias), first, now="two")
+                self.assertEqual(plan.new_pdfs, 0)
+                self.assertEqual(plan.modified_pdfs, 0)
+                after = apply_plan(first, plan)
+                saved = record(after, "Documentos", DOC_ID)
+                self.assertEqual(saved["tipo_documental"], "CONTRATO")
+                self.assertEqual(saved["estado_procesamiento"], "Analizado")
+                self.assertEqual(saved["resultado_id"], "cache-contract-v2")
+                self.assertEqual(saved["activo"], "SI")
+
     def test_removed_file_remains_in_history_but_inactive(self):
         first = apply_plan(snapshot(), build_plan(inventory(), snapshot(), now="one"))
         plan = build_plan(inventory(pdf=False), first, now="two")
