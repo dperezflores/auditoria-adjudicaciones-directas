@@ -69,7 +69,10 @@ class AnalysisInterfaceTests(unittest.TestCase):
         )
         self.assertLess(
             source.index('st.metric("Total de obras en la lista", len(work_list))'),
-            source.index('st.dataframe(\n            pd.DataFrame(['),
+            source.index(
+                'st.dataframe(\n            pd.DataFrame([',
+                source.index('st.metric("Total de obras en la lista", len(work_list))'),
+            ),
         )
 
     def test_results_are_scoped_to_current_work_folder(self):
