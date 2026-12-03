@@ -52,7 +52,8 @@ def assert_existing_works_preserved(
             f"{len(missing_works)} obra(s) y {len(missing_docs)} documento(s) "
             "previamente activos no aparecen bajo las carpetas reconocidas. "
             "Comprueba que moviste las carpetas originales (no copias), "
-            "que estén dentro de un directorio GRUPO_ o registrado como tal, "
+            "que estén dentro de OBRAS_SELEC, OBRAS_1000, un directorio "
+            "GRUPO_ o una agrupadora registrada, "
             "y que Drive permita leer su contenido. "
             "No se realizó ninguna escritura en Google Sheets. "
             "IDs de obra afectados: " + ", ".join(missing_works[:5])

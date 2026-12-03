@@ -131,14 +131,20 @@ def _list_children(service: Any, parent_id: str) -> list[dict[str, Any]]:
 
 
 def _is_group_folder(name: str, folder_id: str, configured: set[str]) -> bool:
-    """Solo las carpetas declaradas como GRUPO son agrupadoras.
+    """Distingue grupos explícitos de carpetas de obra.
 
-    No inferirlo por tener subcarpetas: una obra puede tener subcarpetas
-    documentales llamadas Contratos, PUC, Anexos, etc.
+    Se admiten los dos nombres operativos del piloto (OBRAS_SELEC y
+    OBRAS_1000) y los grupos anteriores GRUPO_*. No inferir que una
+    carpeta es grupo solo porque contiene otras carpetas: una obra
+    puede tener subcarpetas documentales, por ejemplo PUC o Anexos.
     """
     normalized = str(name or "").strip().casefold()
-    return folder_id in configured or normalized.startswith(
-        ("grupo_", "grupo-", "grupo:", "grupo ·", "grupo ")
+    return (
+        folder_id in configured
+        or normalized in {"obras_selec", "obras_1000"}
+        or normalized.startswith(
+            ("grupo_", "grupo-", "grupo:", "grupo ·", "grupo ")
+        )
     )
 
 

@@ -110,6 +110,81 @@ class GroupMigrationTests(unittest.TestCase):
         self.assertEqual(result.works[0].name, "001")
         self.assertEqual(result.works[0].group_id, "")
 
+    def test_requested_obras_selec_and_obras_1000_are_real_groups(self):
+        """Ambas carpetas se reconocen automáticamente por nombre exacto."""
+        data = DriveTests().sample_data()
+        group_selec = "groupSelecABC1234"
+        group_1000 = "groupMilABC123456"
+        original = data["children"][(ROOT, "")]["files"][0]
+        original["name"] = "00_045_25_MantEspPubPaq2"
+        data["children"][(ROOT, "")]["files"] = [
+            {"id": group_selec, "name": "OBRAS_SELEC", "mimeType": FOLDER_MIME},
+            {"id": group_1000, "name": "OBRAS_1000", "mimeType": FOLDER_MIME},
+        ]
+        data["children"][(group_selec, "")] = {"files": [original]}
+        data["children"][(group_1000, "")] = {"files": [
+            {"id": SECOND, "name": "001", "mimeType": FOLDER_MIME},
+        ]}
+        data["children"][(SECOND, "")] = {"files": [{
+            "id": "pdfNumberedABC123", "name": "CONTRATO.pdf",
+            "mimeType": "application/pdf", "md5Checksum": "pdf001",
+        }]}
+        inventory = scan_drive(_Service(data), ROOT)
+        self.assertEqual({x.name for x in inventory.groups}, {
+            "OBRAS_SELEC", "OBRAS_1000",
+        })
+        self.assertEqual(len(inventory.works), 2)
+        self.assertEqual({work.id for work in inventory.works}, {WORK, SECOND})
+        catalog = catalog_from_inventory(inventory)
+        self.assertEqual(catalog.work_to_group[WORK], group_selec)
+        self.assertEqual(catalog.work_to_group[SECOND], group_1000)
+        self.assertEqual(
+            [work.id for work in selected_inventory(
+                inventory, catalog, group_selec,
+            ).works], [WORK],
+        )
+        self.assertEqual(
+            [work.id for work in selected_inventory(
+                inventory, catalog, group_1000,
+            ).works], [SECOND],
+        )
+        self.assertEqual(len(selected_inventory(
+            inventory, catalog, ALL_GROUPS,
+        ).works), 2)
+
+    def test_moving_existing_work_into_obras_selec_keeps_analysis(self):
+        original = scan_drive(_Service(DriveTests().sample_data()), ROOT)
+        first = apply_plan(snapshot(), build_plan(original, snapshot(), now="first"))
+        for row in first["Documentos"][1:]:
+            row[HEADERS["Documentos"].index("estado_procesamiento")] = "Analizado"
+            row[HEADERS["Documentos"].index("resultado_id")] = "savedExtract0001"
+        moved = scan_drive(
+            _Service(_layout(move_work=True, group_prefix="OBRAS_SELEC")),
+            ROOT,
+        )
+        assert_existing_works_preserved(moved, first)
+        plan = build_plan(moved, first, now="second")
+        self.assertEqual(plan.new_works, 0)
+        self.assertEqual(plan.new_pdfs, 0)
+        self.assertEqual(plan.removed_pdfs, 0)
+        after = apply_plan(first, plan)
+        self.assertEqual(record(after, "Obras", WORK)["activo"], "SI")
+        for row in after["Documentos"][1:]:
+            doc = dict(zip(HEADERS["Documentos"], row))
+            self.assertEqual(doc["estado_procesamiento"], "Analizado")
+            self.assertEqual(doc["resultado_id"], "savedExtract0001")
+            self.assertEqual(doc["activo"], "SI")
+
+    def test_names_similar_to_requested_groups_are_not_misclassified(self):
+        """Evitar agrupar accidentalmente obras llamadas OBRAS_1000_001."""
+        for name in ("OBRAS_SELEC_001", "OBRAS_1000_ABC", "001", "002"):
+            with self.subTest(name=name):
+                data = DriveTests().sample_data()
+                data["children"][(ROOT, "")]["files"][0]["name"] = name
+                inventory = scan_drive(_Service(data), ROOT)
+                self.assertEqual(len(inventory.works), 1)
+                self.assertFalse(inventory.groups)
+
     def test_named_group_can_be_declared_by_folder_id(self):
         data = _layout(move_work=True, group_prefix="01 - Auditoria")
         result = scan_drive(_Service(data), ROOT, group_folder_ids=[GROUP])
