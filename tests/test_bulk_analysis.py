@@ -9,7 +9,9 @@ import unittest
 
 from services.analysis_catalog import FileStatus
 from services.bulk_analysis import (
-    BulkItem, plan_bulk_analysis, pending_work_ids_for_code, BULK_CODES,
+    BulkItem, plan_bulk_analysis, pending_work_ids_for_code,
+    work_statuses_for_code, visible_work_ids, BULK_VISIBILITY_OPTIONS,
+    BULK_CODES,
 )
 from services.drive_service import DocumentRecord, DriveInventory, WorkRecord
 from services.document_classifier import PDF_MIME
@@ -62,6 +64,124 @@ class BulkPlannerTests(unittest.TestCase):
             [("009_Parque","CONTRATO"),("009_Parque","PUC"),
              ("010_Rehabilitación","CONTRATO"),("010_Rehabilitación","PUC")],
         )
+
+    def test_pending_view_shows_missing_contracts_and_incidences(self):
+        inv, tables, states = _fixture()
+        ids = [work.id for work in inv.works]
+        diagnostic = work_statuses_for_code(inv, tables, states, ids)
+        self.assertEqual(
+            [item.status for item in diagnostic],
+            ["Pendiente", "Pendiente", "No encontrado"],
+        )
+        ready = pending_work_ids_for_code(inv, tables, states, ids)
+        self.assertEqual(
+            visible_work_ids(
+                diagnostic, ready,
+                "Sin análisis completo (incluye incidencias)",
+            ),
+            tuple(ids),
+        )
+        self.assertEqual(
+            visible_work_ids(diagnostic, ready, "Listas para analizar"),
+            tuple(ids[:2]),
+        )
+        self.assertEqual(
+            visible_work_ids(diagnostic, ready, "Todas las obras"),
+            tuple(ids),
+        )
+
+    def test_diagnostic_displays_blocked_and_completed_without_reprocessing(self):
+        inv, tables, states = _fixture()
+        ids = [work.id for work in inv.works]
+        first = inv.works[0].pdfs[0]
+        row = next(r for r in tables["Documentos"] if r["documento_id"] == first.id)
+        row["resultado_id"] = "previous-contract-cache"
+        tables["Extracciones"].append({
+            "cache_key": "previous-contract-cache",
+            "version_esquema": "contrato-v2",
+            "estado": "COMPLETADO",
+            "resultado_json": '{"campos":[]}',
+            "documento_id": first.id,
+            "obra_id": inv.works[0].id,
+        })
+        states[first.id] = FileStatus(
+            first.id, "Analizado", "Extracción existente", "contrato",
+            "previous-contract-cache",
+        )
+        second = inv.works[1]
+        damaged = replace(second.pdfs[0], md5_checksum="")
+        modified = replace(inv, works=(
+            inv.works[0],
+            replace(second, pdfs=(damaged, *second.pdfs[1:])),
+            inv.works[2],
+        ))
+        diagnostic = work_statuses_for_code(modified, tables, states, ids)
+        self.assertEqual(
+            [item.status for item in diagnostic],
+            ["Ya analizado", "Bloqueado", "No encontrado"],
+        )
+        self.assertIn("MD5", diagnostic[1].detail)
+        ready = pending_work_ids_for_code(modified, tables, states, ids)
+        self.assertFalse(ready)
+        self.assertEqual(
+            visible_work_ids(
+                diagnostic, ready,
+                "Sin análisis completo (incluye incidencias)",
+            ),
+            (ids[1], ids[2]),
+        )
+        self.assertEqual(
+            visible_work_ids(diagnostic, ready, "Listas para analizar"), (),
+        )
+        self.assertEqual(
+            visible_work_ids(diagnostic, ready, "Todas las obras"),
+            tuple(ids),
+        )
+        self.assertEqual(row["resultado_id"], "previous-contract-cache")
+        self.assertEqual(tables["Extracciones"][0]["estado"], "COMPLETADO")
+
+    def test_all_150_works_can_be_viewed_even_if_none_are_ready(self):
+        source, tables, states = _fixture()
+        works = tuple(
+            WorkRecord(id=f"work{i:08d}", name=f"Obra_{i:03d}")
+            for i in range(150)
+        )
+        inv = replace(source, works=works)
+        ids = [w.id for w in works]
+        diagnostic = work_statuses_for_code(inv, tables, states, ids)
+        self.assertEqual(len(diagnostic), 150)
+        self.assertTrue(all(item.status == "No encontrado" for item in diagnostic))
+        self.assertEqual(len(visible_work_ids(
+            diagnostic, (), "Todas las obras",
+        )), 150)
+        self.assertEqual(len(visible_work_ids(
+            diagnostic, (), "Sin análisis completo (incluye incidencias)",
+        )), 150)
+        self.assertEqual(len(visible_work_ids(
+            diagnostic, (), "Listas para analizar",
+        )), 0)
+        with self.assertRaises(ValueError):
+            visible_work_ids(diagnostic, (), "vista inválida")
+
+    def test_diagnostic_filters_by_group_selected_inventory(self):
+        inv, tables, states = _fixture()
+        # La vista global de grupo ya pasa solo las obras autorizadas;
+        # el diagnóstico no debe incorporar obras fuera de esa selección.
+        restricted = replace(inv, works=(inv.works[1],))
+        ids = [restricted.works[0].id]
+        diagnostic = work_statuses_for_code(restricted, tables, states, ids)
+        self.assertEqual(tuple(item.work_id for item in diagnostic), tuple(ids))
+        self.assertEqual(
+            visible_work_ids(diagnostic, ids, "Todas las obras"),
+            tuple(ids),
+        )
+
+    def test_visibility_options_match_available_modes(self):
+        self.assertEqual(BULK_VISIBILITY_OPTIONS, (
+            "Sin análisis completo (incluye incidencias)",
+            "Listas para analizar",
+            "Todas las obras",
+        ))
 
     def test_only_folders_with_pending_contracts_appear_in_selector(self):
         inv, tables, states = _fixture()
@@ -332,6 +452,20 @@ class BulkPlannerTests(unittest.TestCase):
             src.index('filter_code = "CONTRATO" if "CONTRATO" in codes else "PUC"'),
             src.index('folder_ids = st.multiselect('),
         )
+
+    def test_ui_exposes_all_works_and_diagnostic_statuses(self):
+        path = Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
+        source = path.read_text("utf-8")
+        ast.parse(source)
+        self.assertIn('"Qué carpetas mostrar"', source)
+        self.assertIn("BULK_VISIBILITY_OPTIONS", source)
+        self.assertIn("work_statuses_for_code(", source)
+        self.assertIn("visible_work_ids(", source)
+        self.assertIn("Ver diagnóstico de las", source)
+        self.assertIn("ready_folder_ids", source)
+        self.assertIn("plan = plan_bulk_analysis(inventory, tables, states, folder_ids, codes)", source)
+        self.assertIn("batch = plan.pending[:MAX_BATCH]", source)
+        self.assertIn("disabled=disabled, key=\"ex_bulk_analyze\"", source)
 
     def test_bulk_runner_preserves_original_analysis_function_per_work(self):
         """Ejecutar el código del runner aislado: CI no instala Streamlit/Pandas."""
