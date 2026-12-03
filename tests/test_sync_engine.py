@@ -96,8 +96,8 @@ class SyncEngineTests(unittest.TestCase):
         self.assertEqual(result["tipo_documental"], "CONTRATO")
         self.assertEqual(result["resultado_id"], "extraction-123")
 
-    def test_renaming_contract_to_lsi_or_lpu_preserves_saved_analysis(self):
-        for alias in ("CNT_ADJ_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+    def test_renaming_contract_to_alias_preserves_saved_analysis(self):
+        for alias in ("CNT_ADJ_CNT.pdf", "CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
             with self.subTest(alias=alias):
                 first = apply_plan(
                     snapshot(), build_plan(inventory(), snapshot(), now="one")
