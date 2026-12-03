@@ -181,7 +181,12 @@ def plan_bulk_analysis(
             if not matches:
                 decisions.append(BulkDecision(
                     work.name, code, "—", "No encontrado",
-                    f"No existe {code}.pdf con nombre canónico en esta carpeta.",
+                    (
+                        "No se encontró ningún PDF con nombre de contrato "
+                        "reconocido (CONTRATO.pdf o CNT_ADJ/DIR/LSI/LPU_CNT.pdf)."
+                        if code == "CONTRATO"
+                        else "No existe PUC.pdf con nombre canónico en esta carpeta."
+                    ),
                 ))
                 continue
             if len(matches) > 1:
