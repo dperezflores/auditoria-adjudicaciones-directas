@@ -22,11 +22,23 @@ DOCUMENT_CODES = (
 )
 PDF_CODES = tuple(code for code in DOCUMENT_CODES if code != "CATALOGO")
 
+# Variantes de nomenclatura del contrato según procedimiento:
+# ADJ = adjudicación directa; LSI = licitación simplificada;
+# LPU = licitación pública. La variante NO cambia el extractor.
+# Todas se envían como CONTRATO al mismo prompt y esquema contrato-v2.
+CONTRACT_FILENAME_ALIASES = (
+    "CNT_ADJ_CNT.PDF",
+    "CNT_LSI_CNT.PDF",
+    "CNT_LPU_CNT.PDF",
+)
+
 # Los códigos están vinculados a la extensión real y al tipo MIME de Drive.
 # Además de mayúsculas/minúsculas, se toleran espacios accidentales JUSTO
-# antes de la extensión, sin admitir nombres de documentos alternativos.
+# antes de la extensión; los únicos nombres alternativos autorizados son los
+# del contrato enumerados explícitamente arriba.
 FILENAME_CODES: dict[tuple[str, str], str] = {
     **{(f"{code}.PDF", PDF_MIME): code for code in PDF_CODES},
+    **{(alias, PDF_MIME): "CONTRATO" for alias in CONTRACT_FILENAME_ALIASES},
     ("CATALOGO.XLSX", XLSX_MIME): "CATALOGO",
 }
 
@@ -74,6 +86,6 @@ def guess_from_name(name: str, mime_type: str) -> Classification:
     return Classification(
         None, "Sin código",
         "El archivo no tiene un nombre estándar reconocido. "
-        "Renómbralo usando uno de los seis códigos establecidos.",
+        "Utiliza un código canónico o una variante de contrato autorizada.",
         False,
     )
