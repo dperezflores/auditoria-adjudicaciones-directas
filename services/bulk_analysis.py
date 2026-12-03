@@ -50,6 +50,49 @@ class BulkPlan:
 
 
 
+@dataclass(frozen=True)
+class WorkAnalysisStatus:
+    """Resultado por obra, sin ocultar expedientes que requieren atención."""
+    work_id: str
+    folder: str
+    document: str
+    status: str
+    detail: str
+
+
+def work_statuses_for_code(
+    inventory: DriveInventory,
+    tables: Mapping[str, Sequence[Mapping[str, str]]],
+    states: Mapping[str, FileStatus],
+    folder_ids: Sequence[str],
+    code: str = "CONTRATO",
+) -> tuple[WorkAnalysisStatus, ...]:
+    """Diagnóstico de TODAS las obras solicitadas, incluidas las bloqueadas.
+
+    Calcula una decisión por obra con el mismo planificador que protege
+    el análisis masivo. No presume que "No encontrado" esté analizado:
+    puede tratarse de un nombre de PDF no reconocido.
+    """
+    if code not in BULK_CODES:
+        raise ValueError("Solo se puede consultar el estado de CONTRATO o PUC.")
+    if not folder_ids:
+        return ()
+    plan = plan_bulk_analysis(inventory, tables, states, folder_ids, (code,))
+    selected = set(folder_ids)
+    ordered = [work for work in inventory.works if work.id in selected]
+    # Se solicitó UN tipo documental: el plan genera una decisión por obra.
+    if len(plan.decisions) != len(ordered):
+        raise ValueError("El diagnóstico no corresponde al inventario.")
+    by_id = {
+        work.id: WorkAnalysisStatus(
+            work.id, work.name, decision.document,
+            decision.status, decision.detail,
+        )
+        for work, decision in zip(ordered, plan.decisions)
+    }
+    return tuple(by_id[work_id] for work_id in folder_ids)
+
+
 def pending_work_ids_for_code(
     inventory: DriveInventory,
     tables: Mapping[str, Sequence[Mapping[str, str]]],
