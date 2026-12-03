@@ -50,6 +50,74 @@ class BulkPlan:
 
 
 
+@dataclass(frozen=True)
+class WorkAnalysisStatus:
+    """Resultado por obra, sin ocultar expedientes que requieren atención."""
+    work_id: str
+    folder: str
+    document: str
+    status: str
+    detail: str
+
+
+def work_statuses_for_code(
+    inventory: DriveInventory,
+    tables: Mapping[str, Sequence[Mapping[str, str]]],
+    states: Mapping[str, FileStatus],
+    folder_ids: Sequence[str],
+    code: str = "CONTRATO",
+) -> tuple[WorkAnalysisStatus, ...]:
+    """Diagnóstico de TODAS las obras solicitadas, incluidas las bloqueadas.
+
+    Calcula una decisión por obra con el mismo planificador que protege
+    el análisis masivo. No presume que "No encontrado" esté analizado:
+    puede tratarse de un nombre de PDF no reconocido.
+    """
+    if code not in BULK_CODES:
+        raise ValueError("Solo se puede consultar el estado de CONTRATO o PUC.")
+    if not folder_ids:
+        return ()
+    plan = plan_bulk_analysis(inventory, tables, states, folder_ids, (code,))
+    selected = set(folder_ids)
+    ordered = [work for work in inventory.works if work.id in selected]
+    # Se solicitó UN tipo documental: el plan genera una decisión por obra.
+    if len(plan.decisions) != len(ordered):
+        raise ValueError("El diagnóstico no corresponde al inventario.")
+    by_id = {
+        work.id: WorkAnalysisStatus(
+            work.id, work.name, decision.document,
+            decision.status, decision.detail,
+        )
+        for work, decision in zip(ordered, plan.decisions)
+    }
+    return tuple(by_id[work_id] for work_id in folder_ids)
+
+
+BULK_VISIBILITY_OPTIONS = (
+    "Sin análisis completo (incluye incidencias)",
+    "Listas para analizar",
+    "Todas las obras",
+)
+
+
+def visible_work_ids(
+    statuses: Sequence[WorkAnalysisStatus],
+    ready_ids: Sequence[str] | set[str],
+    visibility: str,
+) -> tuple[str, ...]:
+    """Selecciona carpetas visibles; NUNCA autoriza procesar las bloqueadas."""
+    if visibility not in BULK_VISIBILITY_OPTIONS:
+        raise ValueError("Vista de carpetas no reconocida.")
+    ready = set(ready_ids)
+    if visibility == "Todas las obras":
+        return tuple(item.work_id for item in statuses)
+    if visibility == "Listas para analizar":
+        return tuple(item.work_id for item in statuses if item.work_id in ready)
+    return tuple(
+        item.work_id for item in statuses if item.status != "Ya analizado"
+    )
+
+
 def pending_work_ids_for_code(
     inventory: DriveInventory,
     tables: Mapping[str, Sequence[Mapping[str, str]]],

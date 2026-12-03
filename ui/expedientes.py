@@ -13,7 +13,8 @@ import pandas as pd
 import streamlit as st
 
 from services.bulk_analysis import (
-    BULK_CODES, BulkItem, pending_work_ids_for_code, plan_bulk_analysis,
+    BULK_CODES, BULK_VISIBILITY_OPTIONS, BulkItem, pending_work_ids_for_code,
+    work_statuses_for_code, visible_work_ids, plan_bulk_analysis,
 )
 from services.analysis_catalog import (
     FileStatus, file_states, folder_states, load_status_tables,
@@ -703,10 +704,8 @@ def _render_bulk_analysis(
         st.info("No hay carpetas de obra disponibles para el análisis múltiple.")
         return
 
-    # Elegir los tipos ANTES de las carpetas permite que el selector solo
-    # muestre expedientes con documentos pendientes y procesables. Si se
-    # selecciona CONTRATO (incluso junto con PUC), la condición es tener
-    # un contrato pendiente, tal como requiere la auditoría masiva.
+    # Elegir los tipos antes del universo de carpetas permite filtrar
+    # por estado del contrato o PUC sin alterar los registros existentes.
     codes = st.multiselect(
         "Documentos a analizar en cada carpeta",
         BULK_CODES,
@@ -716,27 +715,77 @@ def _render_bulk_analysis(
             "Contrato (CONTRATO / CNT_ADJ_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
             if code == "CONTRATO" else "PUC.pdf"
         ),
-        help="Elige CONTRATO, PUC o ambos. Las carpetas visibles tienen "
-             "pendiente el tipo seleccionado; si incluyes CONTRATO se "
-             "filtran por contrato pendiente.",
+        help="Elige CONTRATO, PUC o ambos. El diagnóstico usa CONTRATO "
+             "si lo seleccionas, o PUC cuando es el único tipo.",
     )
     if not codes:
         st.info("Selecciona al menos un tipo documental para filtrar las carpetas.")
         return
     filter_code = "CONTRATO" if "CONTRATO" in codes else "PUC"
-    choices = list(pending_work_ids_for_code(
+    filter_name = "contrato" if filter_code == "CONTRATO" else "PUC"
+
+    # El planificador anterior solo ofrecía las obras inmediatamente
+    # procesables. Una carpeta sin PDF canónico, con un resultado parcial
+    # o un registro desactualizado quedaba oculta aunque no estuviera
+    # analizada. Ahora se distingue VER una obra de PODER ejecutar Gemini.
+    statuses = work_statuses_for_code(
+        inventory, tables, states, all_folder_ids, filter_code,
+    )
+    status_by_id = {item.work_id: item for item in statuses}
+    ready_folder_ids = set(pending_work_ids_for_code(
         inventory, tables, states, all_folder_ids, filter_code,
     ))
-    filter_name = "contrato" if filter_code == "CONTRATO" else "PUC"
-    st.caption(
-        f"{len(choices)} de {len(all_folder_ids)} carpetas tienen {filter_name} "
-        "pendiente y listo para analizar. Se excluyen las ya analizadas, "
-        "sin ese documento o con incidencias que requieren revisión."
+    analyzed_count = sum(item.status == "Ya analizado" for item in statuses)
+    attention_count = sum(
+        item.status not in ("Pendiente", "Ya analizado") for item in statuses
     )
+    st.caption(
+        f"Diagnóstico de {len(all_folder_ids)} obras: "
+        f"{len(ready_folder_ids)} con {filter_name} listo para analizar · "
+        f"{attention_count} requieren atención o no tienen documento reconocido · "
+        f"{analyzed_count} ya analizadas."
+    )
+
+    visibility = st.radio(
+        "Qué carpetas mostrar",
+        BULK_VISIBILITY_OPTIONS,
+        horizontal=True, key="ex_bulk_visibility",
+        help="Sin análisis completo incluye obras con archivos bloqueados "
+             "o sin nombre reconocido. Solo las que tengan estado Pendiente "
+             "y estén listas se enviarán a Gemini.",
+    )
+    choices = list(visible_work_ids(
+        statuses, ready_folder_ids, visibility,
+    ))
+
+    with st.expander(
+        f"Ver diagnóstico de las {len(all_folder_ids)} obras", expanded=False,
+    ):
+        st.caption(
+            "El estado se calcula a partir de Google Drive y Google Sheets. "
+            "«No encontrado» puede significar que el PDF tiene otro nombre. "
+            "Un contrato bloqueado no se enviará a Gemini."
+        )
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "Carpeta": item.folder,
+                    "Documento": item.document,
+                    "Estado": (
+                        "Listo para analizar" if item.work_id in ready_folder_ids
+                        else item.status
+                    ),
+                    "Motivo": item.detail,
+                }
+                for item in statuses
+            ]),
+            hide_index=True, use_container_width=True, height=350,
+        )
+
     if not choices:
-        st.success(
-            f"No hay carpetas con {filter_name} pendiente y procesable "
-            "en el grupo seleccionado. Los resultados anteriores permanecen guardados."
+        st.info(
+            f"No hay carpetas en la vista «{visibility}». "
+            "Puedes elegir «Todas las obras» para revisar su situación."
         )
         return
 
@@ -748,24 +797,26 @@ def _render_bulk_analysis(
     if scope == "Todas las carpetas":
         folder_ids = choices
         st.caption(
-            f"Se incluyen únicamente las {len(choices)} carpetas "
-            f"con {filter_name} pendiente de análisis."
+            f"Se incluyen las {len(choices)} carpetas de la vista "
+            f"«{visibility}». Solo se procesan PDF elegibles y pendientes."
         )
     else:
-        # Los filtros por grupo, tipo y los análisis recién finalizados
-        # cambian las opciones. No conservar selecciones ya procesadas
-        # para impedir que un rerun invoque expedientes ajenos al filtro.
+        # Si la vista cambia (por grupo, tipo o análisis completado),
+        # descartamos selecciones fuera de la lista actual.
         chosen_before = st.session_state.get("ex_bulk_selected_folders", [])
         st.session_state["ex_bulk_selected_folders"] = [
             folder_id for folder_id in chosen_before if folder_id in choices
         ]
         folder_ids = st.multiselect(
-            "Selecciona las carpetas con análisis pendiente",
+            "Selecciona las carpetas",
             choices,
             key="ex_bulk_selected_folders",
-            format_func=lambda folder_id: works_by_id[folder_id].name,
-            help=f"Solo aparecen obras con {filter_name} pendiente y "
-                 "procesable. Busca por el nombre de la carpeta.",
+            format_func=lambda folder_id: (
+                f"{works_by_id[folder_id].name} · "
+                f"{'Listo' if folder_id in ready_folder_ids else status_by_id[folder_id].status}"
+            ),
+            help="Se puede seleccionar cualquier obra de la vista, pero "
+                 "solo los contratos pendientes y procesables entrarán al lote.",
         )
     if not folder_ids:
         st.info("Selecciona al menos una carpeta con documentos pendientes.")
