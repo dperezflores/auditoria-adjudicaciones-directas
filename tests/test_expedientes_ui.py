@@ -41,7 +41,7 @@ class AnalysisInterfaceTests(unittest.TestCase):
         source = (
             Path(__file__).resolve().parents[1] / "ui" / "expedientes.py"
         ).read_text(encoding="utf-8")
-        for alias in ("CNT_ADJ_CNT.pdf", "CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
+        for alias in ("CNT_DIR_CNT.pdf", "CNT_LSI_CNT.pdf", "CNT_LPU_CNT.pdf"):
             with self.subTest(alias=alias):
                 code = code_from_filename(alias, PDF_MIME)
                 self.assertEqual(code, "CONTRATO")
@@ -51,6 +51,7 @@ class AnalysisInterfaceTests(unittest.TestCase):
         self.assertIn("result = extract_or_reuse_v2(", source)
         self.assertIn('from services.contract_prompt import PROMPT_VERSION', source)
         self.assertTrue(PROMPT_VERSION.startswith("contrato-prompt-"))
+        self.assertNotIn('elif code == "CNT_ADJ_CNT":', source)
         self.assertNotIn('elif code == "CNT_DIR_CNT":', source)
         self.assertNotIn('elif code == "CNT_LSI_CNT":', source)
         self.assertNotIn('elif code == "CNT_LPU_CNT":', source)
