@@ -13,8 +13,8 @@ import pandas as pd
 import streamlit as st
 
 from services.bulk_analysis import (
-    BULK_CODES, BulkItem, pending_work_ids_for_code,
-    work_statuses_for_code, plan_bulk_analysis,
+    BULK_CODES, BULK_VISIBILITY_OPTIONS, BulkItem, pending_work_ids_for_code,
+    work_statuses_for_code, visible_work_ids, plan_bulk_analysis,
 )
 from services.analysis_catalog import (
     FileStatus, file_states, folder_states, load_status_tables,
@@ -748,25 +748,15 @@ def _render_bulk_analysis(
 
     visibility = st.radio(
         "Qué carpetas mostrar",
-        [
-            "Sin análisis completo (incluye incidencias)",
-            "Listas para analizar",
-            "Todas las obras",
-        ],
+        BULK_VISIBILITY_OPTIONS,
         horizontal=True, key="ex_bulk_visibility",
         help="Sin análisis completo incluye obras con archivos bloqueados "
              "o sin nombre reconocido. Solo las que tengan estado Pendiente "
              "y estén listas se enviarán a Gemini.",
     )
-    if visibility == "Todas las obras":
-        choices = list(all_folder_ids)
-    elif visibility == "Listas para analizar":
-        choices = [item.work_id for item in statuses
-                   if item.work_id in ready_folder_ids]
-    else:
-        choices = [
-            item.work_id for item in statuses if item.status != "Ya analizado"
-        ]
+    choices = list(visible_work_ids(
+        statuses, ready_folder_ids, visibility,
+    ))
 
     with st.expander(
         f"Ver diagnóstico de las {len(all_folder_ids)} obras", expanded=False,
