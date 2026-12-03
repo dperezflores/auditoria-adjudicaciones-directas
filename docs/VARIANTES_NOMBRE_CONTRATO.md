@@ -1,10 +1,9 @@
-# Contratos con nomenclatura CNT_ADJ_CNT / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT
+# Contratos con nomenclatura CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT
 
 AuditorIA reconoce los siguientes nombres de PDF como **CONTRATO**:
 
 - `CONTRATO.pdf` (nombre canónico)
-- `CNT_ADJ_CNT.pdf` (nomenclatura de adjudicación directa)
-- `CNT_DIR_CNT.pdf` (variante documental observada en expedientes)
+- `CNT_DIR_CNT.pdf` (nomenclatura de adjudicación directa)
 - `CNT_LSI_CNT.pdf` (licitación simplificada)
 - `CNT_LPU_CNT.pdf` (licitación pública)
 
@@ -41,6 +40,8 @@ No se cambia el prompt, ni la clave de la extracción o el esquema
 actuales. Se conserva el historial de Google Sheets y la identidad
 por `obra_id` y `documento_id`.
 
-La política de nombres sigue siendo estricta: archivos tales como
+La política de nombres sigue siendo estricta: `CNT_ADJ_CNT.pdf` no se reconoce porque fue una nomenclatura introducida por error; la variante correcta es `CNT_DIR_CNT.pdf`. Los resultados guardados permanecen en Sheets, pero hay que usar el nombre correcto en Drive para nuevos análisis.
+
+En particular, archivos tales como
 `CNT_LSI_CNT (1).pdf` y `CNT_LPU_CNT_BORRADOR.pdf` no se consideran
 automáticamente `CONTRATO`.
