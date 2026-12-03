@@ -712,7 +712,7 @@ def _render_bulk_analysis(
         default=["CONTRATO"],
         key="ex_bulk_codes",
         format_func=lambda code: (
-            "Contrato (CONTRATO / CNT_ADJ_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
+            "Contrato (CONTRATO / CNT_ADJ_CNT / CNT_DIR_CNT / CNT_LSI_CNT / CNT_LPU_CNT)"
             if code == "CONTRATO" else "PUC.pdf"
         ),
         help="Elige CONTRATO, PUC o ambos. El diagnóstico usa CONTRATO "
