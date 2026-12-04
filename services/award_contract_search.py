@@ -28,13 +28,16 @@ def search_award_contracts(
     for record in records:
         values, _ = normalized_values(record)
         raw = record.full_values or {}
+        # En contratos v2, los campos heredados de v1 pueden ser antiguos
+        # o contradictorios: buscar solo en la versión vigente/corregida.
+        legacy = record.values if not record.full_values else {}
         haystack = _fold(" ".join(str(part or "") for part in (
             record.nombre_carpeta,
             record.documento,
             record.signature_year,
-            record.values.get("numero_contrato"),
-            record.values.get("nombre_obra"),
-            record.values.get("contratista"),
+            legacy.get("numero_contrato"),
+            legacy.get("nombre_obra"),
+            legacy.get("contratista"),
             values.get("numero_contrato"),
             values.get("contratista"),
             values.get("obra_servicio"),
