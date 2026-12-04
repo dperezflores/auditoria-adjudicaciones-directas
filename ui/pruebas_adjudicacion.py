@@ -5,6 +5,7 @@ No ejecuta Gemini ni modifica los datos guardados, y no afecta AD-01…AD-05.
 from __future__ import annotations
 
 from urllib.parse import urlparse
+from hashlib import sha256
 
 import pandas as pd
 import streamlit as st
@@ -14,6 +15,7 @@ from services.award_limits import (
     infer_regime, money, read_drive_catalog, year_from_date,
 )
 from services.work_groups import ALL_GROUPS, selected_records
+from services.award_contract_search import search_award_contracts
 from services.contract_verifications import read_verified_portfolio
 from services.contract_normalization import normalized_values, verified_fields
 from ui.contract_verification import render_verification_form
@@ -128,15 +130,34 @@ def _render_limits_tab() -> None:
         st.info("No hay contratos analizados en el grupo seleccionado.")
         return
 
-    evaluations = [
-        (record, evaluate(record, catalog))
-        for record in scoped
-    ]
     st.markdown("### Evaluación automática de los contratos")
+    search = st.text_input(
+        "Buscar contrato u obra",
+        placeholder="Número de contrato, carpeta, nombre de obra, contratista o RFC",
+        key="award_limits_contract_search",
+        help="La búsqueda se aplica solo a este grupo de obras y actualiza "
+             "los indicadores, la tabla y la exportación de AD-06.",
+    )
+    searched = search_award_contracts(scoped, search)
     st.caption(
         "Los resultados sin confirmación de IVA, régimen o año "
         "aparecen como «Requiere revisión»; el municipio se fija a León."
     )
+    st.caption(
+        f"Mostrando {len(searched)} de {len(scoped)} contratos "
+        "del grupo de obras seleccionado."
+    )
+    if not searched:
+        a, b, c = st.columns(3)
+        a.metric("Contratos", 0)
+        b.metric("Dentro de límite o rango", 0)
+        c.metric("Requieren revisión", 0)
+        st.info("No se encontraron contratos que coincidan con la búsqueda.")
+        return
+    evaluations = [
+        (record, evaluate(record, catalog))
+        for record in searched
+    ]
     rows = []
     for record, result in evaluations:
         limit = result.row
@@ -183,11 +204,20 @@ def _render_limits_tab() -> None:
         "Selecciona una fila de esta tabla para mostrar abajo la obra, "
         "el cálculo aplicado, la evidencia y la verificación correspondiente."
     )
+    # Aislar la selección por el conjunto de documentos de la vista.
+    # Así, al buscar otro contrato, una fila marcada en la vista anterior
+    # nunca se interpreta como selección de un expediente distinto.
+    selection_signature = sha256(
+        "|".join(
+            f"{record.obra_id}/{record.documento_id}/{record.cache_key}"
+            for record in searched
+        ).encode("utf-8")
+    ).hexdigest()[:12]
     table_event = st.dataframe(
         df, hide_index=True, use_container_width=True,
         height=min(520, 85 + len(df) * 38),
         selection_mode="single-row", on_select="rerun",
-        key="award_limits_selectable_work_table",
+        key=f"award_limits_selectable_work_table_{selection_signature}",
     )
     selected_rows = table_event.selection.rows
     chosen = selected_rows[0] if selected_rows else 0
