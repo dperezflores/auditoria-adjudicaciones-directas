@@ -57,7 +57,13 @@ class WorkTableNavigationTests(unittest.TestCase):
                     )
                 else:
                     self.assertIn('on_select="rerun"', text)
-                self.assertIn(f'key="{key}"', text)
+                if file == "ui/pruebas_adjudicacion.py":
+                    self.assertIn(
+                        'key=f"award_limits_selectable_work_table_{selection_signature}"',
+                        text,
+                    )
+                else:
+                    self.assertIn(f'key="{key}"', text)
                 self.assertIn('selected_rows = table_event.selection.rows', text)
                 self.assertIn(mapping, text)
                 self.assertIn(details, text)
