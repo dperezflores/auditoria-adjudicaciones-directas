@@ -110,6 +110,64 @@ def read_snapshot(sheets_client: Any, spreadsheet_id: str) -> dict[str, list[lis
     }
 
 
+def _ensure_sheet_capacity(
+    sheets_client: Any, spreadsheet_id: str, plan: SyncPlan,
+) -> None:
+    """Ampliar pestañas antes de escribir filas que rebasen la cuadrícula.
+
+    Google Sheets values.batchUpdate NO expande de forma automática el
+    número de filas. Al crecer el inventario, Historial suele llegar a
+    1,000 filas antes que Obras o Documentos, causando HTTP 400.
+    Actualizar gridProperties.rowCount solo añade filas vacías:
+    no borra valores, fórmulas, extracciones ni verificaciones.
+    """
+    required: dict[str, int] = {}
+    for item in plan.updates:
+        required[item.sheet] = max(
+            required.get(item.sheet, 0), item.row_number,
+        )
+    if not required:
+        return
+
+    response = sheets_client.spreadsheets().get(
+        spreadsheetId=spreadsheet_id,
+        fields="sheets(properties(sheetId,title,gridProperties(rowCount)))",
+    ).execute()
+    metadata = {
+        sheet["properties"]["title"]: sheet["properties"]
+        for sheet in response.get("sheets", [])
+        if sheet.get("properties", {}).get("title")
+    }
+    resize_requests: list[dict[str, Any]] = []
+    for tab, needed in required.items():
+        if tab not in metadata:
+            raise RuntimeError(
+                f"No se encontró la pestaña requerida «{tab}» en la hoja maestra."
+            )
+        props = metadata[tab]
+        current = int(props.get("gridProperties", {}).get("rowCount") or 0)
+        if needed <= current:
+            continue
+        # Crecimiento geométrico: evita una llamada a Google por cada bloque
+        # nuevo y deja espacio para sincronizaciones posteriores.
+        new_size = max(needed + 500, max(current, 1000) * 2)
+        resize_requests.append({
+            "updateSheetProperties": {
+                "properties": {
+                    "sheetId": props["sheetId"],
+                    "gridProperties": {"rowCount": new_size},
+                },
+                "fields": "gridProperties.rowCount",
+            },
+        })
+
+    if resize_requests:
+        sheets_client.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={"requests": resize_requests},
+        ).execute()
+
+
 def sync_to_sheets(
     sheets_client: Any,
     spreadsheet_id: str,
@@ -136,6 +194,10 @@ def sync_to_sheets(
         })
     if not data:
         raise RuntimeError("No se generó el registro obligatorio de sincronización.")
+
+    # Prevenir HTTP 400 al escribir en Historial, Obras o Documentos por
+    # encima del número de filas físico de la hoja maestra.
+    _ensure_sheet_capacity(sheets_client, spreadsheet_id, plan)
 
     response = sheets_client.spreadsheets().values().batchUpdate(
         spreadsheetId=spreadsheet_id,
