@@ -248,16 +248,46 @@ class _Values:
 
 
 class _Spreadsheets:
-    def __init__(self, tabs):
+    def __init__(self, tabs, *, row_counts=None):
         self.v = _Values(tabs)
+        self.row_counts = {
+            tab: (row_counts or {}).get(tab, 1000)
+            for tab in HEADERS
+        }
+        self.resize_calls = []
+        self.fail_resize = False
 
     def values(self):
         return self.v
 
+    def get(self, **kwargs):
+        return _Request({
+            "sheets": [
+                {"properties": {
+                    "title": tab, "sheetId": index + 101,
+                    "gridProperties": {"rowCount": count},
+                }}
+                for index, (tab, count) in enumerate(self.row_counts.items())
+            ],
+        })
+
+    def batchUpdate(self, **kwargs):
+        if self.fail_resize:
+            raise RuntimeError("No se pudo ampliar la cuadrícula")
+        requests = kwargs["body"]["requests"]
+        self.resize_calls.append(requests)
+        for request in requests:
+            update = request["updateSheetProperties"]
+            sheet_id = update["properties"]["sheetId"]
+            new_rows = update["properties"]["gridProperties"]["rowCount"]
+            tab = list(self.row_counts)[sheet_id - 101]
+            self.row_counts[tab] = new_rows
+        return _Request({"replies": [{} for _ in requests]})
+
 
 class _Client:
-    def __init__(self, tabs):
-        self.sheet = _Spreadsheets(tabs)
+    def __init__(self, tabs, *, row_counts=None):
+        self.sheet = _Spreadsheets(tabs, row_counts=row_counts)
 
     def spreadsheets(self):
         return self.sheet
@@ -272,6 +302,84 @@ class SheetsServiceTests(unittest.TestCase):
         self.assertTrue(any(r.startswith("'Obras'!A2:") for r in ranges))
         self.assertTrue(any(r.startswith("'Documentos'!A2:") for r in ranges))
         self.assertTrue(any(r.startswith("'Sincronizaciones'!A2:") for r in ranges))
+
+    def test_regular_sync_does_not_resize_when_rows_fit(self):
+        client = _Client(snapshot())
+        sync_to_sheets(client, "spreadsheetTest100", inventory())
+        self.assertEqual(client.sheet.resize_calls, [])
+        self.assertEqual(client.sheet.row_counts["Historial"], 1000)
+
+    def test_overflow_of_historical_events_expands_historial_only(self):
+        old = snapshot()
+        # Reproducir el escenario real: 863 eventos ya escritos en
+        # Historial y nuevas obras que superan la fila física 1,000.
+        for i in range(863):
+            old["Historial"].append([
+                f"event_{i}", f"sync_{i}", "2026-12-01", "Documento",
+                f"doc_{i}", f"work_{i}", "Nuevo", "", "", "histórico",
+            ])
+        items = tuple(
+            WorkRecord(
+                id=f"new_work_{i}", name=f"Obra {i}",
+                pdfs=(DocumentRecord(
+                    id=f"new_pdf_{i}", name="CNT_DIR_CNT.pdf",
+                    md5_checksum=f"md5_{i}", modified_time="2026-12-07",
+                    size_bytes=1234,
+                ),),
+            )
+            for i in range(80)
+        )
+        inv = DriveInventory(
+            root_id="rootDriveTest100", root_name="AUDITORIA_AD_PILOTO",
+            works=items, synced_at="2026-12-07",
+        )
+        client = _Client(old)
+        plan = sync_to_sheets(client, "spreadsheetTest100", inv)
+        self.assertEqual(plan.events, 160)
+        self.assertTrue(client.sheet.resize_calls)
+        self.assertGreaterEqual(client.sheet.row_counts["Historial"], 1024)
+        self.assertEqual(client.sheet.row_counts["Documentos"], 1000)
+        self.assertEqual(client.sheet.row_counts["Obras"], 1000)
+        written = client.sheet.v.last_write
+        self.assertTrue(any(
+            entry["range"].startswith("'Historial'!A1024:")
+            for entry in written
+        ))
+
+    def test_multiple_sheets_resize_together_without_losing_existing_data(self):
+        base = snapshot()
+        works = tuple(
+            WorkRecord(
+                id=f"w_{i}", name=f"Obra {i}",
+                pdfs=(DocumentRecord(id=f"d_{i}", name="CONTRATO.pdf"),),
+            )
+            for i in range(1050)
+        )
+        inv = DriveInventory(
+            root_id="root", root_name="AUDITORIA_AD_PILOTO",
+            works=works, synced_at="2026-12-07",
+        )
+        client = _Client(base)
+        plan = sync_to_sheets(client, "spreadsheetTest100", inv)
+        self.assertEqual(plan.new_works, 1050)
+        self.assertEqual(plan.new_pdfs, 1050)
+        self.assertGreater(client.sheet.row_counts["Historial"], 2100)
+        self.assertGreater(client.sheet.row_counts["Obras"], 1050)
+        self.assertGreater(client.sheet.row_counts["Documentos"], 1050)
+        self.assertEqual(client.sheet.row_counts["Sincronizaciones"], 1000)
+        self.assertEqual(len(client.sheet.resize_calls), 1)
+        # Filas existentes siguen disponibles; sólo se agregan filas vacías.
+        self.assertEqual(base["Obras"], snapshot()["Obras"])
+
+    def test_failed_resize_prevents_document_and_history_writes(self):
+        client = _Client(snapshot(), row_counts={
+            "Obras": 1, "Documentos": 1,
+            "Sincronizaciones": 1, "Historial": 1,
+        })
+        client.sheet.fail_resize = True
+        with self.assertRaisesRegex(RuntimeError, "ampliar"):
+            sync_to_sheets(client, "spreadsheetTest100", inventory())
+        self.assertIsNone(client.sheet.v.last_write)
 
     def test_storage_requires_both_secret_sections(self):
         self.assertFalse(storage_configured({}))
