@@ -5,6 +5,7 @@ El análisis se solicita únicamente al pulsar el botón habilitado del extracto
 """
 from __future__ import annotations
 
+import logging
 import re
 from hashlib import sha256
 from datetime import datetime, timezone
@@ -59,6 +60,7 @@ from services.work_groups import (
     ALL_GROUPS, catalog_from_inventory, selected_inventory,
 )
 from services.writer_lock import get_writer_lock
+from services.refresh_diagnostics import RefreshStageError
 
 
 MAX_BATCH = 10  # Análisis de una sola carpeta
@@ -74,22 +76,47 @@ ENABLED_EXTRACTORS = {
 }
 
 
+def _raise_refresh_error(stage: str, exc: Exception) -> None:
+    """Registrar causa real en logs; mostrar solo fase y código seguros."""
+    logging.getLogger(__name__).exception(
+        "Fallo al actualizar inventario en fase %s (tipo %s)",
+        stage, type(exc).__name__,
+    )
+    raise RefreshStageError(stage, exc) from exc
+
+
 def _refresh_inventory() -> None:
     """Refrescar Drive y sincronizar base, sin IA y sin borrar historial."""
-    drive = create_drive_client(st.secrets["gcp_service_account"])
-    inventory = scan_drive(
-        drive, st.secrets["drive"]["root_folder_id"],
-        st.secrets["drive"].get("group_folder_ids", ()),
-    )
-    with get_writer_lock():
-        sheets = create_sheets_client(st.secrets["gcp_service_account"])
-        # Si una obra desaparece por un error de organización o permisos,
-        # proteger el registro histórico antes de cualquier escritura.
-        sync_to_sheets(
-            sheets, st.secrets["storage"]["spreadsheet_id"], inventory,
-            protect_existing=True,
+    try:
+        drive = create_drive_client(st.secrets["gcp_service_account"])
+        inventory = scan_drive(
+            drive, st.secrets["drive"]["root_folder_id"],
+            st.secrets["drive"].get("group_folder_ids", ()),
         )
-    tables = load_status_tables(sheets, st.secrets["storage"]["spreadsheet_id"])
+    except Exception as exc:
+        _raise_refresh_error("exploración de Google Drive", exc)
+
+    try:
+        with get_writer_lock():
+            sheets = create_sheets_client(st.secrets["gcp_service_account"])
+            # Si una obra desaparece por un error de organización o permisos,
+            # proteger el registro histórico antes de cualquier escritura.
+            sync_to_sheets(
+                sheets, st.secrets["storage"]["spreadsheet_id"], inventory,
+                protect_existing=True,
+            )
+    except InventoryProtectionError:
+        # La protección muestra su mensaje específico: no ocultarlo.
+        raise
+    except Exception as exc:
+        _raise_refresh_error("sincronización de Google Sheets", exc)
+
+    try:
+        tables = load_status_tables(sheets, st.secrets["storage"]["spreadsheet_id"])
+    except Exception as exc:
+        _raise_refresh_error("lectura de los estados guardados en Google Sheets", exc)
+
+    # Solo sustituir el inventario en sesión tras completar TODAS las fases.
     st.session_state["work_groups_catalog"] = catalog_from_inventory(inventory)
     st.session_state["ex_inventory"] = inventory
     st.session_state["ex_status_tables"] = tables
@@ -101,14 +128,13 @@ def _refresh_inventory() -> None:
     st.session_state.pop("results_portfolio", None)
     st.session_state.pop("award_limits_contracts", None)
 
-
 def _load_data() -> bool:
     if st.button("Actualizar Google Drive", key="ex_refresh", type="primary"):
         try:
             with st.spinner("Actualizando carpetas, PDFs y estados desde Google Drive..."):
                 _refresh_inventory()
             st.session_state.pop("ex_sync_error", None)
-        except InventoryProtectionError as exc:
+        except (InventoryProtectionError, RefreshStageError) as exc:
             st.session_state["ex_sync_error"] = str(exc)
         except Exception:
             st.session_state["ex_sync_error"] = (
@@ -119,7 +145,7 @@ def _load_data() -> bool:
         try:
             with st.spinner("Cargando expedientes autorizados..."):
                 _refresh_inventory()
-        except InventoryProtectionError as exc:
+        except (InventoryProtectionError, RefreshStageError) as exc:
             st.error(str(exc))
             return False
         except Exception:
